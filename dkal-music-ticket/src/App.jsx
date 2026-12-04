@@ -565,33 +565,31 @@ export default function App() {
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-transparent to-black/30" />
 
-                    {/* Góc trên trái: Nhãn Khu vực */}
-                    <div className="absolute top-3 left-3">
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-950/85 text-emerald-400 backdrop-blur-md border border-slate-700/80">
-                        <MapPin className="w-3.5 h-3.5" />
-                        {event.regionName}
+                    {/* Góc trên trái & phải: Nhãn Khu vực + Nhãn Trạng thái vé (tránh đè nhau trên < 375px) */}
+                    <div className="absolute top-3 inset-x-3 flex items-start justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-950/85 text-emerald-400 backdrop-blur-md border border-slate-700/80 min-w-0 max-w-[55%]">
+                        <MapPin className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{event.regionName}</span>
                       </span>
-                    </div>
-
-                    {/* Góc trên phải: Nhãn Trạng thái vé [1.2.8] */}
-                    <div className="absolute top-3 right-3">
-                      {getStatusBadge(event.status, event.statusLabel)}
+                      <div className="shrink-0">
+                        {getStatusBadge(event.status, event.statusLabel)}
+                      </div>
                     </div>
 
                     {/* Góc dưới trái: Nhãn Danh mục âm nhạc [1.2.7] */}
-                    <div className="absolute bottom-2.5 left-3">
-                      <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-900/90 text-slate-300 border border-slate-700">
+                    <div className="absolute bottom-2.5 left-3 right-3">
+                      <span className="inline-block max-w-full truncate px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-900/90 text-slate-300 border border-slate-700">
                         {event.categoryName}
                       </span>
                     </div>
                   </div>
 
-                  {/* Nội dung thẻ sự kiện - Đã xử lý line-clamp-2 & break-words chống vỡ khung mobile < 375px [DKAL-46] */}
-                  <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between min-w-0">
-                    <div>
+                  {/* Nội dung thẻ sự kiện - Xử lý chống vỡ khung mobile < 375px [DKAL-46] */}
+                  <div className="p-3.5 sm:p-5 flex-1 flex flex-col justify-between min-w-0">
+                    <div className="min-w-0">
                       <h3
                         title={event.title}
-                        className="font-bold text-base sm:text-lg text-white group-hover:text-emerald-400 transition line-clamp-2 break-words leading-snug min-h-[2.75rem]"
+                        className="event-card-title font-bold text-base sm:text-lg text-white group-hover:text-emerald-400 transition line-clamp-2 leading-snug min-h-[2.75rem]"
                       >
                         {event.title}
                       </h3>
@@ -605,14 +603,14 @@ export default function App() {
                       </p>
 
                       {/* [1.2.8] Thời gian & Địa điểm tổ chức */}
-                      <div className="mt-3 space-y-1.5 text-xs text-slate-300">
-                        <div className="flex items-center gap-2">
+                      <div className="mt-3 space-y-1.5 text-xs text-slate-300 min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
                           <Calendar className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                           <span className="truncate">{event.dateDisplay}</span>
                         </div>
-                        <div className="flex items-start gap-2">
+                        <div className="flex items-start gap-2 min-w-0">
                           <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                          <span className="line-clamp-1 break-words text-slate-400">
+                          <span className="line-clamp-1 break-words text-slate-400 min-w-0">
                             {event.venue}
                           </span>
                         </div>
@@ -620,10 +618,10 @@ export default function App() {
                     </div>
 
                     {/* Chân thẻ: Giá vé từ (Min Price) & Nút Chọn khu vực vé */}
-                    <div className="mt-4 pt-3.5 border-t border-slate-800/80 flex items-center justify-between gap-2">
-                      <div>
+                    <div className="mt-4 pt-3.5 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 min-w-0">
+                      <div className="min-w-0">
                         <span className="text-[11px] text-slate-400 block">Giá vé từ</span>
-                        <span className="text-base sm:text-lg font-extrabold text-emerald-400">
+                        <span className="text-sm sm:text-lg font-extrabold text-emerald-400 break-words">
                           {formatVND(event.minPrice)}
                         </span>
                       </div>
@@ -635,13 +633,13 @@ export default function App() {
                             event.zones.find((z) => z.remaining > 0) || event.zones[0]
                           );
                         }}
-                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition shrink-0 ${
+                        className={`inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-bold transition shrink-0 ${
                           isSoldOut
                             ? 'bg-slate-800 text-slate-400 hover:bg-slate-700'
                             : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-md shadow-emerald-500/15'
                         }`}
                       >
-                        <Ticket className="w-3.5 h-3.5" />
+                        <Ticket className="w-3.5 h-3.5 shrink-0" />
                         <span>{isSoldOut ? 'Xem sơ đồ' : 'Chọn khu vực vé'}</span>
                       </button>
                     </div>

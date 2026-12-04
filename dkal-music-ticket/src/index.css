@@ -21,3 +21,16 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: #10B981;
 }
+
+/* [DKAL-46] Chống tràn ngang & vỡ khung thẻ sự kiện trên màn hình mobile nhỏ (< 375px) */
+.event-card-title {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (max-width: 374px) {
+  .event-card-title {
+    font-size: 0.9375rem;
+    line-height: 1.35;
+  }
+}
