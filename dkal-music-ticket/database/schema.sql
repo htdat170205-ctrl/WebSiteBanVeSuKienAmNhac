@@ -1,4 +1,4 @@
-﻿-- Chay file nay trong SSMS (Connect: .\SQLEXPRESS) hoac: sqlcmd -S .\SQLEXPRESS -E -C -i database\schema.sql
+-- Chay file nay trong SSMS (Connect: .\SQLEXPRESS) hoac: sqlcmd -S .\SQLEXPRESS -E -C -i database\schema.sql
 IF DB_ID(N'DKAL_MusicTicket') IS NULL CREATE DATABASE DKAL_MusicTicket;
 GO
 USE DKAL_MusicTicket;
@@ -83,3 +83,16 @@ INSERT dbo.Zones(EventId,Code,Name,Price,Remaining,Color) VALUES
  (N'EVT-09',N'VIP-STAGE',N'Khu Fanzone Sát Sân Khấu',1500000,60,'#10B981'),(N'EVT-09',N'GA-STREET',N'Khu Phố Đi Bộ Tiêu Chuẩn',350000,500,'#3B82F6');
 GO
 
+
+-- Bảng Users cho Đăng ký / Đăng nhập (JWT/OAuth) & Phân quyền User / Organizer / Admin
+IF OBJECT_ID('dbo.Users','U') IS NULL
+CREATE TABLE dbo.Users(
+  UserId       INT IDENTITY(1,1) PRIMARY KEY,
+  FullName     NVARCHAR(120) NOT NULL,
+  Email        NVARCHAR(150) NOT NULL UNIQUE,
+  PasswordHash NVARCHAR(255) NULL,
+  Role         NVARCHAR(20)  NOT NULL DEFAULT 'User' CHECK (Role IN ('User', 'Organizer', 'Admin')),
+  AuthProvider NVARCHAR(20)  NOT NULL DEFAULT 'local',
+  CreatedAt    DATETIME2     NOT NULL DEFAULT SYSUTCDATETIME()
+);
+GO

@@ -23,8 +23,11 @@ import {
   Mic2,
   Guitar,
   Disc3,
-  Radio
+  Radio,
+  LogOut
 } from 'lucide-react';
+import AuthModal from './components/AuthModal';
+import RoleDashboard from './components/RoleDashboard';
 import {
   REGIONS as MOCK_REGIONS,
   CATEGORIES,
@@ -44,6 +47,33 @@ export default function App() {
   const [EVENTS_DATA, setEvents] = useState(MOCK_EVENTS);
   const [REGIONS, setRegions] = useState(MOCK_REGIONS);
   const [dbStatus, setDbStatus] = useState('Đang kết nối...');
+
+  const [authUser, setAuthUser] = useState(() => {
+    try {
+      const saved = localStorage.getItem('dkal_user');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [activeView, setActiveView] = useState('home');
+
+  const handleAuthSuccess = ({ user, token, redirectTo }) => {
+    localStorage.setItem('dkal_token', token);
+    localStorage.setItem('dkal_user', JSON.stringify(user));
+    setAuthUser(user);
+    if (redirectTo === '/admin') setActiveView('admin');
+    else if (redirectTo === '/organizer') setActiveView('organizer');
+    else setActiveView('home');
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('dkal_token');
+    localStorage.removeItem('dkal_user');
+    setAuthUser(null);
+    setActiveView('home');
+  };
 
   useEffect(() => {
     Promise.all([
@@ -254,13 +284,52 @@ export default function App() {
               <span>Tư vấn AI</span>
             </button>
 
-            <button className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
-              <User className="w-4 h-4 text-emerald-400" />
-              <span className="hidden sm:inline">Đăng nhập</span>
-            </button>
+            {authUser ? (
+              <div className="inline-flex items-center gap-2">
+                {(authUser.role === 'Organizer' || authUser.role === 'Admin') && (
+                  <button
+                    onClick={() => setActiveView(authUser.role === 'Admin' ? 'admin' : 'organizer')}
+                    className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/30 transition"
+                  >
+                    {authUser.role}
+                  </button>
+                )}
+                <span className="hidden md:inline text-xs font-medium text-slate-200">
+                  {authUser.fullName}
+                </span>
+                <button
+                  onClick={handleLogout}
+                  title="Đăng xuất"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
+                >
+                  <LogOut className="w-4 h-4 text-rose-400" />
+                  <span className="hidden sm:inline">Đăng xuất</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => setIsAuthOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
+              >
+                <User className="w-4 h-4 text-emerald-400" />
+                <span className="hidden sm:inline">Đăng nhập</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
+
+      <RoleDashboard
+        user={authUser}
+        activeView={activeView}
+        onBackHome={() => setActiveView('home')}
+      />
+
+      <AuthModal
+        isOpen={isAuthOpen}
+        onClose={() => setIsAuthOpen(false)}
+        onAuthSuccess={handleAuthSuccess}
+      />
 
       {/* =====================================================================
           [DKAL-34] & [DKAL-9] HERO BANNER SỰ KIỆN TÂM ĐIỂM
