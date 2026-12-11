@@ -1,4 +1,4 @@
-﻿-- Chay file nay trong SSMS (Connect: .\SQLEXPRESS) -> Bam Execute (F5)
+-- Chay file nay trong SSMS (Connect: .\SQLEXPRESS) -> Bam Execute (F5)
 -- Tong cong 10 bang (dat tieu chi M2: ERD >= 8 bang)
 IF DB_ID(N'DKAL_MusicTicket') IS NULL CREATE DATABASE DKAL_MusicTicket;
 GO
@@ -216,4 +216,5 @@ INSERT dbo.Tickets (TicketCode, OrderId, UserId, EventId, ZoneId, Status) VALUES
 INSERT dbo.Payments (OrderId, Provider, TransactionRef, Amount, Status) VALUES
  (N'ORD-20261205-001', N'VNPAY', N'VNP202612050001', 1800000, N'SUCCESS'),
  (N'ORD-20261205-002', N'MOMO',  N'MOMO202612050002', 1300000, N'SUCCESS');
+>>>>>>> origin/main
 GO
