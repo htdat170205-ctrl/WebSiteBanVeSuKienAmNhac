@@ -1,0 +1,60 @@
+====================================================================
+THÔNG TIN HỆ THỐNG & TÀI KHOẢN ĐĂNG NHẬP (ID + PW)
+Đề tài : Website bán vé sự kiện âm nhạc theo khu vực tích hợp Chatbot AI
+Nhóm   : DKAL (Hoàng Thành Đạt • Nguyễn Đăng Khoa • Lê Tài Anh • Trần Tuấn Lộc)
+Môn    : Quản lý dự án Công nghệ thông tin
+====================================================================
+
+1. TÀI KHOẢN HỆ THỐNG (ID + PASSWORD) — 3 VAI TRÒ (RBAC)
+--------------------------------------------------------------------
+[1] QUẢN TRỊ VIÊN (ADMIN)
+    - ID (Email) : admin@dkalticket.vn
+    - Password   : 123456
+    - Quyền hạn  : Toàn quyền (Thêm / Sửa / Xóa sự kiện, Upload ảnh bìa,
+                   Quét mã QR Check-in, Xem thống kê doanh thu theo khu vực,
+                   Xuất báo cáo Excel/CSV, Đặt vé & Quản lý vé).
+
+[2] BAN TỔ CHỨC SỰ KIỆN (ORGANIZER)
+    - ID (Email) : organizer@dkalticket.vn
+    - Password   : 123456
+    - Quyền hạn  : Quản lý sự kiện (Thêm / Sửa sự kiện, Upload ảnh bìa),
+                   Quét mã QR Check-in tại cổng, Xem thống kê doanh thu,
+                   Xuất báo cáo Excel/CSV, Đặt vé & Quản lý vé.
+
+[3] KHÁCH HÀNG (USER)
+    - ID (Email) : user@dkalticket.vn
+    - Password   : 123456
+    - Quyền hạn  : Xem & lọc sự kiện theo khu vực/dòng nhạc/giá vé,
+                   Xem chi tiết & Sơ đồ sân khấu (Zone Map),
+                   Đặt vé & giữ chỗ 10 phút, Thanh toán VNPay/MoMo,
+                   Quản lý & tải ảnh vé điện tử QR (PNG),
+                   Cập nhật hồ sơ cá nhân, Hỏi đáp Chatbot AI.
+
+2. MÃ VÉ QR MẪU ĐỂ TEST CHECK-IN TẠI CỔNG (Admin / Organizer)
+--------------------------------------------------------------------
+- DKAL-EVT01-DEMO01 : Vé hợp lệ (Check-in thành công)
+- DKAL-EVT02-DEMO02 : Vé hợp lệ (Check-in thành công)
+- DKAL-EVT02-DEMO03 : Vé đã Check-in (Test cảnh báo chặn quét trùng 2 lần)
+
+3. THÔNG TIN CƠ SỞ DỮ LIỆU (SQL SERVER)
+--------------------------------------------------------------------
+- Server Name    : .\SQLEXPRESS (Windows Authentication)
+- Database Name  : DKAL_MusicTicket (10 bảng: Regions, Categories, Users,
+                   Events, EventArtists, Zones, Orders, OrderItems,
+                   Tickets, Payments)
+- Script tạo DB  : database/schema.sql
+
+4. ĐƯỜNG DẪN DỰ ÁN
+--------------------------------------------------------------------
+- GitHub Repository : https://github.com/htdat170205-ctrl/WebSiteBanVeSuKienAmNhac
+- Figma Design UI   : https://www.figma.com/design/gRm9rZ7EBeIpQRxhFbsoVS
+
+5. HƯỚNG DẪN CHẠY HỆ THỐNG (3 BƯỚC)
+--------------------------------------------------------------------
+Bước 1: Mở SSMS kết nối .\SQLEXPRESS -> Mở file database/schema.sql -> Bấm Execute (F5).
+Bước 2: Mở thư mục dkal-music-ticket bằng VS Code -> Mở Terminal chạy:
+        npm install
+        npm start
+Bước 3: Mở trình duyệt truy cập:
+        - Website Frontend : http://localhost:5173
+        - Kiểm tra API/DB  : http://localhost:5000/api/health
