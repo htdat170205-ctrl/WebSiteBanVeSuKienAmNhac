@@ -1,0 +1,36 @@
+====================================================================
+DANH SÁCH TÀI KHOẢN MẪU 3 VAI TRÒ - DỰ ÁN DKAL TICKET
+Website bán vé sự kiện âm nhạc theo khu vực tích hợp Chatbot AI
+====================================================================
+
+1. VAI TRÒ: QUẢN TRỊ VIÊN (ADMIN)
+   - Họ tên   : Nguyễn Đăng Khoa (Admin)
+   - Email    : admin@dkalticket.vn
+   - Mật khẩu : 123456
+   - Quyền hạn: Toàn quyền hệ thống (Thêm / Sửa / Xóa sự kiện, Upload ảnh,
+                Quét mã QR Check-in, Xem thống kê doanh thu, Xuất Excel/CSV,
+                Đặt vé & Xem vé của tôi).
+
+2. VAI TRÒ: BAN TỔ CHỨC SỰ KIỆN (ORGANIZER)
+   - Họ tên   : Lê Tài Anh (Organizer)
+   - Email    : organizer@dkalticket.vn
+   - Mật khẩu : 123456
+   - Quyền hạn: Truy cập Organizer Dashboard (Thêm / Sửa sự kiện, Upload ảnh,
+                Quét mã QR Check-in tại cổng, Xem thống kê doanh thu,
+                Xuất báo cáo Excel/CSV, Đặt vé & Xem vé của tôi).
+
+3. VAI TRÒ: KHÁCH HÀNG (USER)
+   - Họ tên   : Trần Tuấn Lộc (Khách hàng)
+   - Email    : user@dkalticket.vn
+   - Mật khẩu : 123456
+   - Quyền hạn: Xem & lọc sự kiện theo khu vực, Xem chi tiết & sơ đồ sân khấu
+                (Zone Map), Đặt vé giữ chỗ 10 phút, Thanh toán VNPay/MoMo,
+                Quản lý & tải ảnh vé điện tử QR, Cập nhật hồ sơ cá nhân,
+                Hỏi đáp Chatbot AI.
+
+====================================================================
+MÃ VÉ QR MẪU ĐỂ TEST CHECK-IN TẠI CỔNG (Admin / Organizer Dashboard)
+====================================================================
+- DKAL-EVT01-DEMO01 : Vé hợp lệ (Check-in thành công)
+- DKAL-EVT02-DEMO02 : Vé hợp lệ (Check-in thành công)
+- DKAL-EVT02-DEMO03 : Vé đã Check-in (Test cảnh báo chặn quét trùng 2 lần)
