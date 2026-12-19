@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import {
   REGIONS as MOCK_REGIONS,
+  NEARBY_REGIONS,
   CATEGORIES,
   EVENTS_DATA as MOCK_EVENTS,
   CHATBOT_FAQS,
@@ -41,6 +42,14 @@ import AdminDashboardView from './components/AdminDashboardView';
 const API = 'http://localhost:5000/api';
 
 const formatVND = (amount) => new Intl.NumberFormat('vi-VN').format(amount || 0) + 'đ';
+
+// [DKAL-10] Tính giá vé thấp nhất từ danh sách hạng vé của sự kiện
+const getLowestPrice = (event) => {
+  if (event?.zones?.length) {
+    return Math.min(...event.zones.map((z) => z.price));
+  }
+  return event?.minPrice || 0;
+};
 
 export default function App() {
   // Dữ liệu sự kiện & khu vực từ SQL Server (fallback về mockEvents nếu API chưa bật)
@@ -245,6 +254,41 @@ export default function App() {
   }, [EVENTS_DATA, selectedRegion, selectedCategory, searchQuery, priceFilter]);
 
   const featuredEvents = useMemo(() => EVENTS_DATA.filter((e) => e.featured), [EVENTS_DATA]);
+
+  // [DKAL-10] AC-2: Kiểm tra khu vực có sự kiện mở bán hay chưa & gợi ý sự kiện nổi bật ở khu vực lân cận
+  const selectedRegionObj = useMemo(
+    () => REGIONS.find((r) => r.id === selectedRegion) || null,
+    [REGIONS, selectedRegion]
+  );
+
+  const hasOpenEventsInRegion = useMemo(() => {
+    if (selectedRegion === 'ALL') return true;
+    return EVENTS_DATA.some(
+      (evt) => evt.regionId === selectedRegion && evt.status !== 'SOLD_OUT'
+    );
+  }, [EVENTS_DATA, selectedRegion]);
+
+  const nearbySuggestions = useMemo(() => {
+    const nearbyIds = NEARBY_REGIONS[selectedRegion] || [];
+    const openEvents = EVENTS_DATA.filter((e) => e.status !== 'SOLD_OUT');
+    const prioritized = [];
+
+    for (const rId of nearbyIds) {
+      const matches = openEvents
+        .filter((e) => e.regionId === rId)
+        .sort((a, b) => Number(b.featured) - Number(a.featured));
+      prioritized.push(...matches);
+    }
+
+    if (prioritized.length === 0) {
+      return openEvents
+        .filter((e) => e.regionId !== selectedRegion)
+        .sort((a, b) => Number(b.featured) - Number(a.featured))
+        .slice(0, 3);
+    }
+
+    return prioritized.slice(0, 3);
+  }, [EVENTS_DATA, selectedRegion]);
 
   // Xử lý Chatbot AI
   const handleSendChat = (customQuestion) => {
@@ -733,22 +777,100 @@ export default function App() {
               </div>
 
               {filteredEvents.length === 0 ? (
-                <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-12 text-center">
-                  <Music className="w-12 h-12 text-slate-600 mx-auto mb-3" />
-                  <h3 className="text-lg font-bold text-white">
-                    Không tìm thấy sự kiện âm nhạc phù hợp
-                  </h3>
-                  <button
-                    onClick={() => {
-                      setSelectedRegion('ALL');
-                      setSelectedCategory('ALL');
-                      setSearchQuery('');
-                      setPriceFilter('ALL');
-                    }}
-                    className="mt-4 px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm hover:bg-emerald-400 transition"
-                  >
-                    Xem tất cả sự kiện toàn quốc
-                  </button>
+                <div className="space-y-6">
+                  <div className="rounded-2xl border border-amber-500/30 bg-slate-900/70 p-8 sm:p-10 text-center">
+                    <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center mx-auto mb-3">
+                      <MapPin className="w-6 h-6 text-amber-400" />
+                    </div>
+                    <h3 className="text-lg sm:text-xl font-bold text-white">
+                      {selectedRegion !== 'ALL' && !hasOpenEventsInRegion
+                        ? `Khu vực ${selectedRegionObj?.name || selectedRegion} hiện chưa có sự kiện mở bán`
+                        : `Không tìm thấy sự kiện phù hợp tại ${selectedRegionObj?.name || 'khu vực đã chọn'}`}
+                    </h3>
+                    <p className="text-sm text-slate-400 mt-1.5 max-w-xl mx-auto">
+                      {selectedRegion !== 'ALL' && !hasOpenEventsInRegion
+                        ? 'Hiện tại chưa có đêm nhạc nào đang mở bán ở tỉnh/thành phố này. Bạn có thể tham khảo các sự kiện nổi bật ở khu vực lân cận bên dưới.'
+                        : 'Thử thay đổi bộ lọc dòng nhạc, khoảng giá hoặc xem các sự kiện nổi bật ở khu vực lân cận bên dưới.'}
+                    </p>
+                    <button
+                      onClick={() => {
+                        setSelectedRegion('ALL');
+                        setSelectedCategory('ALL');
+                        setSearchQuery('');
+                        setPriceFilter('ALL');
+                      }}
+                      className="mt-4 px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm hover:bg-emerald-400 transition"
+                    >
+                      Xem tất cả sự kiện toàn quốc
+                    </button>
+                  </div>
+
+                  {nearbySuggestions.length > 0 && (
+                    <div>
+                      <div className="flex items-center justify-between mb-4">
+                        <div className="flex items-center gap-2">
+                          <Sparkles className="w-4 h-4 text-emerald-400" />
+                          <h4 className="text-base sm:text-lg font-bold text-white">
+                            Gợi ý sự kiện nổi bật ở khu vực lân cận
+                          </h4>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                        {nearbySuggestions.map((evt) => (
+                          <article
+                            key={evt.id}
+                            className="group rounded-2xl overflow-hidden bg-slate-900/80 border border-slate-800 hover:border-emerald-500/50 transition flex flex-col"
+                          >
+                            <div
+                              onClick={() => openEventDetail(evt)}
+                              className="relative h-40 overflow-hidden bg-slate-950 cursor-pointer"
+                            >
+                              <img
+                                src={evt.image}
+                                alt={evt.title}
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                              />
+                              <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-transparent to-black/30" />
+                              <div className="absolute top-2.5 left-2.5">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-950/85 text-emerald-400 border border-slate-700/80">
+                                  <MapPin className="w-3 h-3" />
+                                  {evt.regionName}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="p-4 flex-1 flex flex-col justify-between">
+                              <div>
+                                <h5
+                                  onClick={() => openEventDetail(evt)}
+                                  className="font-bold text-sm sm:text-base text-white group-hover:text-emerald-400 transition line-clamp-2 cursor-pointer"
+                                >
+                                  {evt.title}
+                                </h5>
+                                <p className="text-xs text-slate-400 mt-1.5 flex items-center gap-1.5">
+                                  <Calendar className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                  <span className="truncate">{evt.dateDisplay}</span>
+                                </p>
+                              </div>
+                              <div className="mt-3 pt-3 border-t border-slate-800 flex items-center justify-between gap-2">
+                                <div>
+                                  <span className="text-[11px] text-slate-400 block">Giá vé từ</span>
+                                  <span className="text-sm font-extrabold text-emerald-400">
+                                    {formatVND(getLowestPrice(evt))}
+                                  </span>
+                                </div>
+                                <button
+                                  onClick={() => setSelectedRegion(evt.regionId)}
+                                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-emerald-500 hover:text-slate-950 text-slate-200 transition"
+                                >
+                                  Xem khu vực này
+                                </button>
+                              </div>
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -820,7 +942,7 @@ export default function App() {
                             <div>
                               <span className="text-[11px] text-slate-400 block">Giá vé từ</span>
                               <span className="text-base sm:text-lg font-extrabold text-emerald-400">
-                                {formatVND(event.minPrice)}
+                                {formatVND(getLowestPrice(event))}
                               </span>
                             </div>
 
