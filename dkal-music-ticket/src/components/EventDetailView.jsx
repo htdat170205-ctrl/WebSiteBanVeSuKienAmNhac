@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   ArrowLeft,
   Calendar,
@@ -7,15 +7,18 @@ import {
   Ticket,
   ShieldCheck,
   Clock,
-  AlertCircle,
+  Lock,
   CheckCircle2,
   Minus,
   Plus,
+  Filter,
 } from 'lucide-react';
 
 const formatVND = (amount) => new Intl.NumberFormat('vi-VN').format(amount || 0) + 'đ';
 
-// [DKAL-26] Trang chi tiết sự kiện & [DKAL-49] Sơ đồ khu vực sân khấu (Zone Map) tương tác
+// [DKAL-26] Trang chi tiết sự kiện
+// [DKAL-49] Giao diện bộ lọc & sơ đồ khu vực vé (Zone Map) tương tác
+// [DKAL-62] Fix lỗi màu sắc & khóa cứng khu vực vé đã bán hết (Sold Out) không cho bấm chọn
 export default function EventDetailView({
   event,
   onBack,
@@ -27,30 +30,56 @@ export default function EventDetailView({
   const firstAvailable = event.zones.find((z) => z.remaining > 0) || null;
   const [selectedZone, setSelectedZone] = useState(firstAvailable);
   const [quantity, setQuantity] = useState(1);
+  // [DKAL-49] Bộ lọc khu vực vé theo trạng thái & sắp xếp theo giá
+  const [zoneStatusFilter, setZoneStatusFilter] = useState('ALL'); // ALL | AVAILABLE | ALMOST_FULL | SOLD_OUT
+  const [zoneSortOrder, setZoneSortOrder] = useState('DEFAULT'); // DEFAULT | PRICE_ASC | PRICE_DESC
+
+  const filteredZones = useMemo(() => {
+    let list = [...event.zones];
+    if (zoneStatusFilter === 'AVAILABLE') list = list.filter((z) => z.remaining > 15);
+    else if (zoneStatusFilter === 'ALMOST_FULL') list = list.filter((z) => z.remaining > 0 && z.remaining <= 15);
+    else if (zoneStatusFilter === 'SOLD_OUT') list = list.filter((z) => z.remaining <= 0);
+
+    if (zoneSortOrder === 'PRICE_ASC') list.sort((a, b) => a.price - b.price);
+    else if (zoneSortOrder === 'PRICE_DESC') list.sort((a, b) => b.price - a.price);
+    return list;
+  }, [event.zones, zoneStatusFilter, zoneSortOrder]);
 
   const getZoneStatus = (zone) => {
+    // [DKAL-62] Màu sắc xám tối + khóa cứng khu vực Sold Out để phân biệt rõ và không thể bấm chọn
     if (zone.remaining <= 0) {
       return {
         label: 'Hết vé (Sold Out)',
-        badgeClass: 'bg-slate-800 text-slate-400 border-slate-700',
-        cardClass: 'bg-slate-900/40 border-slate-800 opacity-50 cursor-not-allowed',
-        dotClass: 'bg-slate-500',
+        badgeClass: 'bg-slate-800/90 text-slate-400 border-slate-700',
+        cardClass:
+          'bg-slate-950/60 border-slate-800/80 opacity-50 grayscale cursor-not-allowed pointer-events-none select-none',
+        dotClass: 'bg-slate-600',
+        priceClass: 'text-slate-500 line-through',
       };
     }
     if (zone.remaining <= 15) {
       return {
         label: `Sắp hết (Còn ${zone.remaining})`,
         badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
-        cardClass: 'bg-slate-900 border-amber-500/40 hover:border-amber-400',
+        cardClass: 'bg-slate-900 border-amber-500/40 hover:border-amber-400 cursor-pointer',
         dotClass: 'bg-amber-400',
+        priceClass: 'text-emerald-400',
       };
     }
     return {
       label: `Còn ${zone.remaining} vé`,
       badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
-      cardClass: 'bg-slate-900 border-slate-700 hover:border-emerald-400',
+      cardClass: 'bg-slate-900 border-slate-700 hover:border-emerald-400 cursor-pointer',
       dotClass: 'bg-emerald-400',
+      priceClass: 'text-emerald-400',
     };
+  };
+
+  // [DKAL-62] Chặn chọn khu vực đã hết vé ở cả UI lẫn handler logic
+  const handleSelectZone = (zone) => {
+    if (!zone || zone.remaining <= 0) return;
+    setSelectedZone(zone);
+    setQuantity(1);
   };
 
   const handleBookClick = () => {
@@ -183,6 +212,45 @@ export default function EventDetailView({
             </div>
           </div>
 
+          {/* [DKAL-49] Thanh bộ lọc khu vực vé & sắp xếp giá */}
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-950/90 border border-slate-800">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-400 mr-1">
+                <Filter className="w-3.5 h-3.5 text-emerald-400" /> Lọc khu vực:
+              </span>
+              {[
+                { id: 'ALL', label: `Tất cả (${event.zones.length})` },
+                { id: 'AVAILABLE', label: 'Còn nhiều vé' },
+                { id: 'ALMOST_FULL', label: 'Sắp hết' },
+                { id: 'SOLD_OUT', label: 'Sold Out' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setZoneStatusFilter(opt.id)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
+                    zoneStatusFilter === opt.id
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                      : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <select
+              aria-label="Sắp xếp hạng vé theo giá"
+              value={zoneSortOrder}
+              onChange={(e) => setZoneSortOrder(e.target.value)}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-200 focus:outline-none focus:border-emerald-500 cursor-pointer"
+            >
+              <option value="DEFAULT">Sắp xếp: Mặc định</option>
+              <option value="PRICE_ASC">Giá: Thấp → Cao</option>
+              <option value="PRICE_DESC">Giá: Cao → Thấp</option>
+            </select>
+          </div>
+
           {/* Minh họa sân khấu */}
           <div className="rounded-2xl bg-slate-950 border border-slate-800 p-5 space-y-5">
             <div className="mx-auto max-w-md py-3 rounded-b-[40px] bg-gradient-to-r from-emerald-500/25 via-cyan-400/35 to-emerald-500/25 border border-emerald-400/50 text-center">
@@ -192,55 +260,66 @@ export default function EventDetailView({
             </div>
 
             {/* Các tầng khu vực vé */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-              {event.zones.map((zone, idx) => {
-                const st = getZoneStatus(zone);
-                const isSoldOut = zone.remaining <= 0;
-                const isSelected = selectedZone && (selectedZone.zoneId === zone.zoneId && selectedZone.code === zone.code);
+            {filteredZones.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-400">
+                Không có khu vực vé nào khớp bộ lọc đã chọn.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                {filteredZones.map((zone, idx) => {
+                  const st = getZoneStatus(zone);
+                  const isSoldOut = zone.remaining <= 0;
+                  const isSelected =
+                    selectedZone &&
+                    selectedZone.zoneId === zone.zoneId &&
+                    selectedZone.code === zone.code;
 
-                return (
-                  <button
-                    key={zone.zoneId || zone.code || idx}
-                    type="button"
-                    disabled={isSoldOut}
-                    onClick={() => {
-                      if (isSoldOut) return;
-                      setSelectedZone(zone);
-                      setQuantity(1);
-                    }}
-                    className={`relative p-4 rounded-xl border text-left transition-all ${st.cardClass} ${
-                      isSelected && !isSoldOut
-                        ? 'ring-2 ring-emerald-400 border-emerald-400 bg-emerald-500/10 scale-[1.01]'
-                        : ''
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-white">
-                        <span className={`w-2.5 h-2.5 rounded-full ${st.dotClass}`} />
-                        {zone.code}
-                      </span>
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${st.badgeClass}`}>
-                        {st.label}
-                      </span>
-                    </div>
+                  return (
+                    <button
+                      key={zone.zoneId || zone.code || idx}
+                      type="button"
+                      disabled={isSoldOut}
+                      aria-disabled={isSoldOut}
+                      title={isSoldOut ? 'Khu vực này đã bán hết vé (Sold Out) — Đã khóa chọn' : `Chọn hạng vé ${zone.name}`}
+                      onClick={() => handleSelectZone(zone)}
+                      className={`relative p-4 rounded-xl border text-left transition-all ${st.cardClass} ${
+                        isSelected && !isSoldOut
+                          ? 'ring-2 ring-emerald-400 border-emerald-400 bg-emerald-500/10 scale-[1.01]'
+                          : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-white">
+                          <span className={`w-2.5 h-2.5 rounded-full ${st.dotClass}`} />
+                          {zone.code}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${st.badgeClass}`}>
+                          {st.label}
+                        </span>
+                      </div>
 
-                    <p className="text-sm font-semibold text-slate-200 line-clamp-2 min-h-[2.5rem]">
-                      {zone.name}
-                    </p>
+                      <p className="text-sm font-semibold text-slate-200 line-clamp-2 min-h-[2.5rem]">
+                        {zone.name}
+                      </p>
 
-                    <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between">
-                      <span className="text-base font-extrabold text-emerald-400">
-                        {formatVND(zone.price)}
-                      </span>
-                      {isSelected && !isSoldOut && (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                      )}
-                      {isSoldOut && <AlertCircle className="w-4 h-4 text-slate-500" />}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+                      <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between">
+                        <span className={`text-base font-extrabold ${st.priceClass}`}>
+                          {formatVND(zone.price)}
+                        </span>
+                        {isSelected && !isSoldOut && (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                        )}
+                        {isSoldOut && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500">
+                            <Lock className="w-3.5 h-3.5" /> Đã khóa
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 
