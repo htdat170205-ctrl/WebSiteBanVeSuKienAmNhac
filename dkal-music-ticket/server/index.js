@@ -7,6 +7,13 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import sql from 'mssql/msnodesqlv8.js';
+import {
+  enrichEventDetails,
+  filterAndSortEvents,
+  normalizeText,
+  paginateEvents,
+} from './eventHelpers.js';
+import { setupSwagger } from './swagger.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,6 +30,7 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 app.use('/uploads', express.static(UPLOAD_DIR));
+setupSwagger(app);
 
 let poolPromise;
 const getPool = () => (poolPromise ??= sql.connect(config));
@@ -111,13 +119,76 @@ app.get('/api/health', async (_req, res) => {
   }
 });
 
-app.get('/api/regions', async (_req, res) => {
+app.get('/api/regions', async (req, res) => {
   try {
     const r = await (await getPool()).request().query(`
       SELECT r.RegionId AS id, r.Name AS name, r.ShortName AS shortName, COUNT(e.EventId) AS [count]
       FROM Regions r LEFT JOIN Events e ON e.RegionId = r.RegionId
-      GROUP BY r.RegionId, r.Name, r.ShortName`);
-    res.json(r.recordset);
+      GROUP BY r.RegionId, r.Name, r.ShortName
+      ORDER BY [count] DESC, r.Name`);
+    const q = normalizeText(req.query.q || req.query.search);
+    const regions = q
+      ? r.recordset.filter(
+          (item) =>
+            normalizeText(item.id).includes(q) ||
+            normalizeText(item.name).includes(q) ||
+            normalizeText(item.shortName).includes(q)
+        )
+      : r.recordset;
+    res.json(regions);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/regions/:id', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const r = await pool
+      .request()
+      .input('rid', sql.NVarChar, req.params.id.toUpperCase())
+      .query(`
+        SELECT r.RegionId AS id, r.Name AS name, r.ShortName AS shortName, COUNT(e.EventId) AS [count]
+        FROM Regions r LEFT JOIN Events e ON e.RegionId = r.RegionId
+        WHERE UPPER(r.RegionId) = @rid
+        GROUP BY r.RegionId, r.Name, r.ShortName`);
+    if (!r.recordset.length) return res.status(404).json({ error: 'Không tìm thấy khu vực.' });
+    res.json(r.recordset[0]);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/regions/:id/events', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const regionId = req.params.id.toUpperCase();
+    const regionResult = await pool
+      .request()
+      .input('rid', sql.NVarChar, regionId)
+      .query(`
+        SELECT r.RegionId AS id, r.Name AS name, r.ShortName AS shortName, COUNT(e.EventId) AS [count]
+        FROM Regions r LEFT JOIN Events e ON e.RegionId = r.RegionId
+        WHERE UPPER(r.RegionId) = @rid
+        GROUP BY r.RegionId, r.Name, r.ShortName`);
+    if (!regionResult.recordset.length) {
+      return res.status(404).json({ error: 'Không tìm thấy khu vực.' });
+    }
+
+    const allEvents = await hydrateEvents(pool);
+    const filtered = filterAndSortEvents(allEvents, { ...req.query, region: regionId });
+    const { items, total } = paginateEvents(filtered, req.query);
+    const suggestedEvents =
+      items.length === 0
+        ? allEvents.filter((e) => e.regionId !== regionId && e.featured).slice(0, 4)
+        : [];
+
+    res.json({
+      region: regionResult.recordset[0],
+      total,
+      events: items,
+      suggestedEvents,
+    });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -165,23 +236,62 @@ async function hydrateEvents(pool, eventId = null) {
 
   return ev.map((e) => {
     const z = zones.filter((x) => x.EventId === e.id).map(({ EventId, ...rest }) => rest);
-    const prices = z.length ? z.map((x) => x.price) : [0];
-    return {
+    return enrichEventDetails({
       ...e,
       featured: !!e.featured,
       dateDisplay: formatDateVN(e.date),
       artists: artists.filter((a) => a.EventId === e.id).map((a) => a.ArtistName),
       zones: z,
-      minPrice: Math.min(...prices),
-      maxPrice: Math.max(...prices),
-    };
+    });
   });
 }
 
-app.get('/api/events', async (_req, res) => {
+app.get('/api/events/search', async (req, res) => {
   try {
     const pool = await getPool();
-    res.json(await hydrateEvents(pool));
+    const allEvents = await hydrateEvents(pool);
+    const filtered = filterAndSortEvents(allEvents, req.query);
+    const { items, total, page, limit, totalPages } = paginateEvents(filtered, {
+      ...req.query,
+      limit: req.query.limit ?? 10,
+      page: req.query.page ?? 1,
+    });
+    res.json({
+      total,
+      page,
+      limit,
+      totalPages,
+      filters: {
+        q: req.query.q || req.query.search || req.query.keyword || null,
+        region: req.query.region || req.query.regionId || 'ALL',
+        category: req.query.category || req.query.categoryId || 'ALL',
+        artist: req.query.artist || null,
+        minPrice: req.query.minPrice ? Number(req.query.minPrice) : null,
+        maxPrice: req.query.maxPrice ? Number(req.query.maxPrice) : null,
+        dateFrom: req.query.dateFrom || null,
+        dateTo: req.query.dateTo || null,
+        status: req.query.status || null,
+        featured: req.query.featured ?? null,
+        sort: req.query.sort || 'date_asc',
+      },
+      events: items,
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/events', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const allEvents = await hydrateEvents(pool);
+    const filtered = filterAndSortEvents(allEvents, req.query);
+    const { items, total, page, limit, totalPages } = paginateEvents(filtered, req.query);
+    res.setHeader('X-Total-Count', String(total));
+    if (req.query.includeMeta === 'true') {
+      return res.json({ total, page, limit, totalPages, data: items });
+    }
+    res.json(items);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -808,4 +918,6 @@ app.get('/api/admin/export-tickets', authMiddleware, requireRole('ADMIN', 'ORGAN
 });
 
 const PORT = 5000;
-app.listen(PORT, () => console.log(`DKAL API dang chay tai http://localhost:${PORT} (thu /api/health)`));
+app.listen(PORT, () =>
+  console.log(`DKAL API dang chay tai http://localhost:${PORT} (Swagger: http://localhost:${PORT}/api-docs)`)
+);
