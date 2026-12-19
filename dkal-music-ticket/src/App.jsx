@@ -43,6 +43,14 @@ const API = 'http://localhost:5000/api';
 
 const formatVND = (amount) => new Intl.NumberFormat('vi-VN').format(amount || 0) + 'đ';
 
+// [DKAL-11] Chuẩn hóa chuỗi tiếng Việt không dấu để tìm kiếm nhanh & chính xác
+const normalizeText = (str = '') =>
+  str
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+
 // [DKAL-10] Tính giá vé thấp nhất từ danh sách hạng vé của sự kiện
 const getLowestPrice = (event) => {
   if (event?.zones?.length) {
@@ -95,6 +103,7 @@ export default function App() {
   const [selectedRegion, setSelectedRegion] = useState('ALL');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [dateFilter, setDateFilter] = useState('');
   const [priceFilter, setPriceFilter] = useState('ALL');
 
   // Widget Chatbot AI
@@ -231,27 +240,37 @@ export default function App() {
     [EVENTS_DATA, selectedEventId]
   );
 
-  // Lọc danh sách sự kiện trên Trang chủ
+  // [DKAL-11] Lọc danh sách sự kiện trên Trang chủ (kết hợp Từ khóa + Khu vực + Thể loại + Ngày diễn + Mức giá)
   const filteredEvents = useMemo(() => {
+    const query = normalizeText(searchQuery.trim());
     return EVENTS_DATA.filter((evt) => {
       const matchRegion = selectedRegion === 'ALL' || evt.regionId === selectedRegion;
       const matchCategory = selectedCategory === 'ALL' || evt.category === selectedCategory;
-      const query = searchQuery.trim().toLowerCase();
+
+      const evtDate = evt.date ? String(evt.date).slice(0, 10) : '';
+      const matchDate = !dateFilter || evtDate === dateFilter;
+
       const matchSearch =
         !query ||
-        evt.title.toLowerCase().includes(query) ||
-        evt.venue.toLowerCase().includes(query) ||
-        evt.regionName.toLowerCase().includes(query) ||
-        evt.artists.some((a) => a.toLowerCase().includes(query));
+        normalizeText(evt.title).includes(query) ||
+        normalizeText(evt.venue).includes(query) ||
+        normalizeText(evt.regionName).includes(query) ||
+        normalizeText(evt.categoryName).includes(query) ||
+        evt.artists.some((a) => normalizeText(a).includes(query));
 
       let matchPrice = true;
       if (priceFilter === 'UNDER_700K') matchPrice = evt.minPrice < 700000;
       else if (priceFilter === '700K_TO_1M') matchPrice = evt.minPrice >= 700000 && evt.minPrice <= 1000000;
       else if (priceFilter === 'ABOVE_1M') matchPrice = evt.minPrice > 1000000;
 
-      return matchRegion && matchCategory && matchSearch && matchPrice;
+      return matchRegion && matchCategory && matchDate && matchSearch && matchPrice;
     });
-  }, [EVENTS_DATA, selectedRegion, selectedCategory, searchQuery, priceFilter]);
+  }, [EVENTS_DATA, selectedRegion, selectedCategory, dateFilter, searchQuery, priceFilter]);
+
+  const handleSearchSubmit = (e) => {
+    e.preventDefault();
+    document.getElementById('events-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const featuredEvents = useMemo(() => EVENTS_DATA.filter((e) => e.featured), [EVENTS_DATA]);
 
@@ -660,28 +679,40 @@ export default function App() {
                 </div>
 
                 {/* THANH TÌM KIẾM & BỘ LỌC KHU VỰC */}
-                <div className="mt-8 p-3 sm:p-4 rounded-2xl bg-slate-900/95 border border-slate-800 shadow-xl">
+                <form
+                  onSubmit={handleSearchSubmit}
+                  className="mt-8 p-3 sm:p-4 rounded-2xl bg-slate-900/95 border border-slate-800 shadow-xl"
+                >
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-                    <div className="md:col-span-5 relative">
-                      <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Tìm tên sự kiện, ca sĩ (Hà Anh Tuấn, HIEUTHUHAI...), địa điểm..."
-                        className="w-full pl-10 pr-8 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
-                      />
-                      {searchQuery && (
-                        <button
-                          onClick={() => setSearchQuery('')}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      )}
+                    <div className="md:col-span-4 relative flex gap-2">
+                      <div className="relative flex-1">
+                        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="Tìm tên show, nghệ sĩ (Hà Anh Tuấn, HIEUTHUHAI...)..."
+                          className="w-full pl-10 pr-8 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                        />
+                        {searchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery('')}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        type="submit"
+                        className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs sm:text-sm transition shrink-0"
+                      >
+                        Tìm kiếm
+                      </button>
                     </div>
 
-                    <div className="md:col-span-3 flex items-center bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5">
+                    <div className="md:col-span-2 flex items-center bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5">
                       <MapPin className="w-4 h-4 text-emerald-400 mr-2 shrink-0" />
                       <select
                         aria-label="Bộ lọc khu vực trang chủ"
@@ -691,10 +722,21 @@ export default function App() {
                       >
                         {REGIONS.map((reg) => (
                           <option key={reg.id} value={reg.id} className="bg-slate-900">
-                            Khu vực: {reg.name}
+                            {reg.name}
                           </option>
                         ))}
                       </select>
+                    </div>
+
+                    <div className="md:col-span-2 flex items-center bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5">
+                      <Calendar className="w-4 h-4 text-emerald-400 mr-2 shrink-0" />
+                      <input
+                        type="date"
+                        aria-label="Bộ lọc ngày diễn"
+                        value={dateFilter}
+                        onChange={(e) => setDateFilter(e.target.value)}
+                        className="w-full bg-transparent text-xs sm:text-sm text-white focus:outline-none cursor-pointer [color-scheme:dark]"
+                      />
                     </div>
 
                     <div className="md:col-span-3 flex items-center bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5">
@@ -714,10 +756,12 @@ export default function App() {
 
                     <div className="md:col-span-1 flex items-center justify-center">
                       <button
+                        type="button"
                         onClick={() => {
                           setSelectedRegion('ALL');
                           setSelectedCategory('ALL');
                           setSearchQuery('');
+                          setDateFilter('');
                           setPriceFilter('ALL');
                         }}
                         className="w-full h-full py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 transition"
@@ -737,6 +781,7 @@ export default function App() {
                       return (
                         <button
                           key={cat.id}
+                          type="button"
                           onClick={() => setSelectedCategory(cat.id)}
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 transition ${
                             active
@@ -750,12 +795,12 @@ export default function App() {
                       );
                     })}
                   </div>
-                </div>
+                </form>
               </div>
             </section>
 
             {/* DANH SÁCH THẺ SỰ KIỆN */}
-            <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-10">
+            <main id="events-section" className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-10">
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
                 <div>
                   <div className="flex items-center gap-2">
@@ -797,6 +842,7 @@ export default function App() {
                         setSelectedRegion('ALL');
                         setSelectedCategory('ALL');
                         setSearchQuery('');
+                        setDateFilter('');
                         setPriceFilter('ALL');
                       }}
                       className="mt-4 px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm hover:bg-emerald-400 transition"
