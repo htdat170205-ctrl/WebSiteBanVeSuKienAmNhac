@@ -34,6 +34,7 @@ import {
 } from './data/mockEvents';
 import EventDetailView from './components/EventDetailView';
 import AuthProfileModal from './components/AuthProfileModal';
+import ProfilePageView from './components/ProfilePageView';
 import { CheckoutView, MyTicketsView } from './components/CheckoutTicketsView';
 import AdminDashboardView from './components/AdminDashboardView';
 
@@ -421,10 +422,14 @@ export default function App() {
             {/* Nút Tài khoản / Đăng nhập */}
             {currentUser ? (
               <button
-                onClick={() => setAuthModalMode('profile')}
-                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 transition"
+                onClick={() => setActiveView('profile')}
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                  activeView === 'profile'
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700'
+                }`}
               >
-                <span className="w-6 h-6 rounded-full bg-emerald-500 text-slate-950 font-extrabold flex items-center justify-center text-[11px]">
+                <span className="w-6 h-6 rounded-full bg-emerald-400 text-slate-950 font-extrabold flex items-center justify-center text-[11px]">
                   {currentUser.fullName?.charAt(0)?.toUpperCase() || 'U'}
                 </span>
                 <span className="hidden lg:inline max-w-[120px] truncate">
@@ -471,6 +476,18 @@ export default function App() {
             loading={loadingTickets}
             onBack={() => setActiveView('home')}
             lastNotification={lastBookingNote}
+          />
+        ) : activeView === 'profile' && currentUser ? (
+          <ProfilePageView
+            apiUrl={API}
+            token={token}
+            currentUser={currentUser}
+            regions={REGIONS}
+            onAuthSuccess={handleAuthSuccess}
+            onLogout={handleLogout}
+            onBack={() => setActiveView('home')}
+            onGoMyTickets={() => setActiveView('my-tickets')}
+            onGoAdmin={() => setActiveView('admin')}
           />
         ) : activeView === 'admin' && isStaff ? (
           <AdminDashboardView

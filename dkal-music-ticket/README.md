@@ -45,9 +45,21 @@ Dự án môn **Quản lý dự án Công nghệ thông tin** (Nhóm **DKAL**: *
 
 ---
 
-### 4. Hướng dẫn chạy dự án trên Visual Studio Code
+### 4. M2 (Sprint 2: 05/12 - 09/12): Cơ sở dữ liệu SQL Server 10 bảng, Kết nối API & Trang Chi tiết sự kiện
+
+| Hạng mục Sprint 2 | File triển khai | Chi tiết |
+| :--- | :--- | :--- |
+| **Script SQL Server 10 bảng & Seed Data** | `database/schema.sql` | 10 bảng (`Regions`, `Categories`, `Users`, `Events`, `EventArtists`, `Zones`, `Orders`, `OrderItems`, `Tickets`, `Payments`), 3 tài khoản phân quyền (`ADMIN`, `ORGANIZER`, `USER`), 9 sự kiện & vé QR mẫu |
+| **Kết nối Backend Express ↔ SQL Server** | `server/index.js` | Kết nối `.\SQLEXPRESS` (Windows Authentication / `msnodesqlv8`), endpoint `GET /api/health`, `/api/events`, `/api/events/:id`, `/api/regions` |
+| **Trang Chi tiết sự kiện & Sơ đồ Zone Map** | `src/components/EventDetailView.jsx` | Hiển thị ảnh bìa, mô tả, Lineup nghệ sĩ, thời gian, địa điểm, khung giá vé & Sơ đồ khu vực sân khấu tương tác |
+
+---
+
+### 5. Hướng dẫn chạy dự án trên Visual Studio Code
 ```bash
 npm install
-npm run dev
+npm start
 ```
-Sau đó mở trình duyệt tại địa chỉ: `http://localhost:5173`
+Sau đó mở trình duyệt tại:
+- Website: `http://localhost:5173`
+- Kiểm tra kết nối SQL Server: `http://localhost:5000/api/health`
