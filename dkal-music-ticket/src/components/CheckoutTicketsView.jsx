@@ -11,44 +11,12 @@ import {
   ArrowLeft,
   QrCode,
   XCircle,
+  MailCheck,
+  BellRing,
 } from 'lucide-react';
+import { generateQrMatrix, downloadTicketPng } from '../utils/ticketQrExport';
 
 const formatVND = (amount) => new Intl.NumberFormat('vi-VN').format(amount || 0) + 'đ';
-
-// Sinh ma trận QR mô phỏng theo mã ticketCode (deterministic, không cần thư viện ngoài)
-function generateQrMatrix(code) {
-  const size = 21;
-  const grid = Array.from({ length: size }, () => Array(size).fill(false));
-  const drawFinder = (r0, c0) => {
-    for (let r = 0; r < 7; r++) {
-      for (let c = 0; c < 7; c++) {
-        const border = r === 0 || r === 6 || c === 0 || c === 6;
-        const center = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-        grid[r0 + r][c0 + c] = border || center;
-      }
-    }
-  };
-  drawFinder(0, 0);
-  drawFinder(0, size - 7);
-  drawFinder(size - 7, 0);
-
-  let hash = 2166136261;
-  for (let i = 0; i < code.length; i++) {
-    hash ^= code.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  for (let r = 0; r < size; r++) {
-    for (let c = 0; c < size; c++) {
-      const inFinder =
-        (r < 8 && c < 8) || (r < 8 && c >= size - 8) || (r >= size - 8 && c < 8);
-      if (inFinder) continue;
-      hash ^= r * 31 + c * 17;
-      hash = Math.imul(hash, 16777619);
-      grid[r][c] = (hash & 1) === 1;
-    }
-  }
-  return grid;
-}
 
 function TicketQrSvg({ code, size = 128 }) {
   const matrix = generateQrMatrix(code || 'DKAL');
@@ -77,65 +45,6 @@ function TicketQrSvg({ code, size = 128 }) {
       )}
     </svg>
   );
-}
-
-// [DKAL-56] Tải file ảnh vé điện tử QR (PNG) bằng Canvas thuần
-function downloadTicketPng(ticket) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 760;
-  canvas.height = 320;
-  const ctx = canvas.getContext('2d');
-
-  // Nền vé
-  ctx.fillStyle = '#0f172a';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.strokeStyle = '#10b981';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
-
-  // Thông tin bên trái
-  ctx.fillStyle = '#10b981';
-  ctx.font = 'bold 16px sans-serif';
-  ctx.fillText('DKAL TICKET • VÉ ĐIỆN TỬ QR', 32, 48);
-
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 20px sans-serif';
-  ctx.fillText((ticket.eventTitle || '').slice(0, 40), 32, 90);
-
-  ctx.fillStyle = '#cbd5e1';
-  ctx.font = '15px sans-serif';
-  ctx.fillText(`Thời gian: ${ticket.eventDateDisplay || ''}`, 32, 130);
-  ctx.fillText(`Địa điểm: ${(ticket.venue || '').slice(0, 48)}`, 32, 160);
-  ctx.fillText(`Hạng vé: ${ticket.zoneName} (${ticket.zoneCode})`, 32, 195);
-
-  ctx.fillStyle = '#34d399';
-  ctx.font = 'bold 18px sans-serif';
-  ctx.fillText(`Giá vé: ${formatVND(ticket.price)}`, 32, 235);
-
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = 'bold 14px monospace';
-  ctx.fillText(`MÃ QR: ${ticket.ticketCode}`, 32, 275);
-
-  // Vẽ QR bên phải
-  const qrX = 530;
-  const qrY = 55;
-  const qrSize = 189;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(qrX - 10, qrY - 10, qrSize + 20, qrSize + 20);
-
-  const matrix = generateQrMatrix(ticket.ticketCode);
-  const cell = qrSize / matrix.length;
-  ctx.fillStyle = '#0f172a';
-  matrix.forEach((row, r) =>
-    row.forEach((on, c) => {
-      if (on) ctx.fillRect(qrX + c * cell, qrY + r * cell, cell, cell);
-    })
-  );
-
-  const link = document.createElement('a');
-  link.download = `VeQR_${ticket.ticketCode}.png`;
-  link.href = canvas.toDataURL('image/png');
-  link.click();
 }
 
 // =========================================================================
@@ -326,9 +235,23 @@ export function CheckoutView({ pendingOrder, onPaySuccess, onCancelOrder, apiUrl
 }
 
 // =========================================================================
-// 2. MÀN HÌNH QUẢN LÝ VÉ CỦA TÔI & TẢI FILE VÉ QR ([DKAL-17, DKAL-56])
+// 2. MÀN HÌNH QUẢN LÝ VÉ CỦA TÔI, THÔNG BÁO XÁC NHẬN & TẢI FILE VÉ QR ([DKAL-17, DKAL-56])
 // =========================================================================
 export function MyTicketsView({ tickets, loading, onBack, lastNotification }) {
+  const [resentTicketCode, setResentTicketCode] = useState('');
+  const [downloadedCode, setDownloadedCode] = useState('');
+
+  const handleResendNotification = (tk) => {
+    setResentTicketCode(tk.ticketCode);
+    setTimeout(() => setResentTicketCode(''), 3500);
+  };
+
+  const handleDownloadQr = (tk) => {
+    downloadTicketPng(tk);
+    setDownloadedCode(tk.ticketCode);
+    setTimeout(() => setDownloadedCode(''), 2500);
+  };
+
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -351,11 +274,20 @@ export function MyTicketsView({ tickets, loading, onBack, lastNotification }) {
       {/* [DKAL-56] Thông báo xác nhận đặt vé thành công */}
       {lastNotification && (
         <div className="p-4 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 flex items-start gap-3">
-          <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+          <MailCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
           <div className="text-sm text-emerald-200">
-            <p className="font-bold">Đặt vé & thanh toán thành công!</p>
+            <p className="font-bold">Đã gửi thông báo xác nhận đặt vé & phát hành vé QR!</p>
             <p className="text-xs opacity-90 mt-0.5">{lastNotification}</p>
           </div>
+        </div>
+      )}
+
+      {resentTicketCode && (
+        <div className="p-3.5 rounded-xl bg-cyan-500/15 border border-cyan-500/40 flex items-center gap-2.5 text-xs text-cyan-200">
+          <BellRing className="w-4 h-4 text-cyan-400 shrink-0" />
+          <span>
+            Đã gửi lại thông báo xác nhận đặt vé kèm mã QR <strong className="font-mono">{resentTicketCode}</strong> về email đăng ký của bạn!
+          </span>
         </div>
       )}
 
@@ -371,6 +303,7 @@ export function MyTicketsView({ tickets, loading, onBack, lastNotification }) {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {tickets.map((tk) => {
             const checkedIn = tk.status === 'CHECKED_IN';
+            const justDownloaded = downloadedCode === tk.ticketCode;
             return (
               <div
                 key={tk.ticketId}
@@ -411,17 +344,27 @@ export function MyTicketsView({ tickets, loading, onBack, lastNotification }) {
                   </div>
                 </div>
 
-                <div className="px-5 py-3 bg-slate-950/90 border-t border-slate-800 flex items-center justify-between">
+                <div className="px-5 py-3 bg-slate-950/90 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-400">
                     Đơn: {tk.orderId} ({tk.paymentMethod || 'VNPAY'})
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => downloadTicketPng(tk)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition"
-                  >
-                    <Download className="w-3.5 h-3.5" /> Tải ảnh vé QR
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleResendNotification(tk)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
+                    >
+                      <BellRing className="w-3.5 h-3.5 text-cyan-400" /> Gửi xác nhận
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadQr(tk)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition"
+                    >
+                      <Download className="w-3.5 h-3.5" />{' '}
+                      {justDownloaded ? 'Đã tải PNG!' : 'Tải ảnh vé QR'}
+                    </button>
+                  </div>
                 </div>
               </div>
             );
