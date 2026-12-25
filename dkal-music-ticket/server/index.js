@@ -7,25 +7,40 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import sql from 'mssql/msnodesqlv8.js';
+import { sendTicketConfirmationEmail } from './emailService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const UPLOAD_DIR = path.join(__dirname, 'uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
-const config = {
-  connectionString:
-    'Driver={ODBC Driver 18 for SQL Server};Server=.\\SQLEXPRESS;Database=DKAL_MusicTicket;Trusted_Connection=Yes;TrustServerCertificate=Yes;',
-};
+const makeConnStr = (serverName) =>
+  `Driver={ODBC Driver 18 for SQL Server};Server=${serverName};Database=DKAL_MusicTicket;Trusted_Connection=Yes;TrustServerCertificate=Yes;`;
 
 const TOKEN_SECRET = 'dkal-music-ticket-secret-2026';
+const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || 'dkal-sandbox-webhook-secret-2026';
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 app.use('/uploads', express.static(UPLOAD_DIR));
 
 let poolPromise;
-const getPool = () => (poolPromise ??= sql.connect(config));
+async function connectWithFallback() {
+  const candidates = process.env.DB_SERVER
+    ? [process.env.DB_SERVER]
+    : ['.', '.\\SQLEXPRESS'];
+  let lastErr;
+  for (const srv of candidates) {
+    try {
+      const pool = await new sql.ConnectionPool({ connectionString: makeConnStr(srv) }).connect();
+      return pool;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+const getPool = () => (poolPromise ??= connectWithFallback());
 
 // Tạo & xác thực token (HMAC-SHA256 dạng JWT gọn nhẹ bằng crypto có sẵn của Node)
 function signToken(payload) {
@@ -70,33 +85,48 @@ const formatDateVN = (d) => {
   return `${p(dt.getDate())} Tháng ${p(dt.getMonth() + 1)}, ${dt.getFullYear()} • ${p(dt.getHours())}:${p(dt.getMinutes())}`;
 };
 
-// Tự động giải phóng vé hết hạn giữ chỗ 10 phút
+// Tự động giải phóng vé hết hạn giữ chỗ 10 phút (atomic transaction chống hoàn vé trùng)
 async function releaseExpiredOrders(pool) {
-  const expired = (
-    await pool.request().query(`
-      SELECT OrderId FROM Orders
-      WHERE Status = N'PENDING' AND HoldExpiresAt < SYSDATETIME()
-    `)
-  ).recordset;
+  const hasExpired = await pool.request().query(`
+    SELECT TOP 1 OrderId FROM Orders
+    WHERE Status = N'PENDING' AND HoldExpiresAt < SYSDATETIME()
+  `);
+  if (!hasExpired.recordset.length) return [];
 
-  for (const ord of expired) {
-    const items = (
-      await pool
-        .request()
-        .input('oid', sql.NVarChar, ord.OrderId)
-        .query('SELECT ZoneId, Quantity FROM OrderItems WHERE OrderId = @oid')
+  const tx = new sql.Transaction(pool);
+  await tx.begin();
+  try {
+    const expired = (
+      await new sql.Request(tx).query(`
+        UPDATE Orders WITH (ROWLOCK, UPDLOCK)
+        SET Status = N'EXPIRED'
+        OUTPUT INSERTED.OrderId
+        WHERE Status = N'PENDING' AND HoldExpiresAt < SYSDATETIME()
+      `)
     ).recordset;
-    for (const it of items) {
-      await pool
-        .request()
-        .input('zid', sql.Int, it.ZoneId)
-        .input('qty', sql.Int, it.Quantity)
-        .query('UPDATE Zones SET Remaining = Remaining + @qty WHERE ZoneId = @zid');
+
+    for (const ord of expired) {
+      const items = (
+        await new sql.Request(tx)
+          .input('oid', sql.NVarChar, ord.OrderId)
+          .query('SELECT ZoneId, Quantity FROM OrderItems WHERE OrderId = @oid')
+      ).recordset;
+      for (const it of items) {
+        await new sql.Request(tx)
+          .input('zid', sql.Int, it.ZoneId)
+          .input('qty', sql.Int, it.Quantity)
+          .query('UPDATE Zones SET Remaining = Remaining + @qty WHERE ZoneId = @zid');
+      }
     }
-    await pool
-      .request()
-      .input('oid', sql.NVarChar, ord.OrderId)
-      .query("UPDATE Orders SET Status = N'EXPIRED' WHERE OrderId = @oid");
+    await tx.commit();
+    return expired.map((x) => x.OrderId);
+  } catch (err) {
+    try {
+      await tx.rollback();
+    } catch {
+      // ignore rollback error
+    }
+    throw err;
   }
 }
 
@@ -317,82 +347,103 @@ app.put('/api/auth/profile', authMiddleware, async (req, res) => {
 });
 
 // ==================== 4. ĐẶT VÉ, GIỮ CHỖ 10 PHÚT & THANH TOÁN QR ====================
+// [DKAL-13, DKAL-23, DKAL-43] Giữ chỗ 10 phút chống race-condition bằng giao dịch SQL nguyên tử 1 round-trip
 app.post('/api/orders/hold', authMiddleware, async (req, res) => {
+  const { eventId, zoneId, quantity, holdSeconds } = req.body;
+  const qty = Math.max(1, Math.min(10, Number(quantity) || 1));
+  const holdSec = holdSeconds && Number(holdSeconds) > 0 ? Math.min(600, Number(holdSeconds)) : 600;
+
   try {
-    const { eventId, zoneId, quantity } = req.body;
-    const qty = Math.max(1, Math.min(10, Number(quantity) || 1));
     const pool = await getPool();
     await releaseExpiredOrders(pool);
 
-    const zRes = await pool
+    const orderId = `ORD-${Date.now().toString().slice(-8)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const result = await pool
       .request()
       .input('zid', sql.Int, zoneId)
       .input('eid', sql.NVarChar, eventId)
-      .query('SELECT ZoneId, Code, Name, Price, Remaining FROM Zones WHERE ZoneId = @zid AND EventId = @eid');
-
-    if (!zRes.recordset.length) return res.status(404).json({ error: 'Không tìm thấy hạng vé.' });
-    const zone = zRes.recordset[0];
-    if (zone.Remaining < qty) {
-      return res.status(400).json({ error: `Khu vực ${zone.Name} chỉ còn ${zone.Remaining} vé.` });
-    }
-
-    // Trừ tạm số vé giữ chỗ 10 phút
-    await pool
-      .request()
-      .input('zid', sql.Int, zoneId)
       .input('qty', sql.Int, qty)
-      .query('UPDATE Zones SET Remaining = Remaining - @qty WHERE ZoneId = @zid');
-
-    const orderId = `ORD-${Date.now().toString().slice(-8)}`;
-    const totalAmount = zone.Price * qty;
-    const holdExpiresAtClient = new Date(Date.now() + 10 * 60 * 1000); // +10 phút cho đồng hồ frontend
-
-    await pool
-      .request()
       .input('oid', sql.NVarChar, orderId)
       .input('uid', sql.Int, req.user.userId)
-      .input('eid', sql.NVarChar, eventId)
-      .input('total', sql.Int, totalAmount)
+      .input('holdSec', sql.Int, holdSec)
       .query(`
-        INSERT INTO Orders (OrderId, UserId, EventId, TotalAmount, Status, HoldExpiresAt)
-        VALUES (@oid, @uid, @eid, @total, N'PENDING', DATEADD(MINUTE, 10, SYSDATETIME()))
+        SET XACT_ABORT ON;
+        BEGIN TRAN;
+        DECLARE @Updated TABLE (
+          ZoneId INT,
+          Code NVARCHAR(30),
+          Name NVARCHAR(150),
+          Price INT,
+          Remaining INT
+        );
+        UPDATE Zones WITH (ROWLOCK, UPDLOCK)
+        SET Remaining = Remaining - @qty
+        OUTPUT INSERTED.ZoneId, INSERTED.Code, INSERTED.Name, INSERTED.Price, INSERTED.Remaining INTO @Updated
+        WHERE ZoneId = @zid AND EventId = @eid AND Remaining >= @qty;
+
+        IF EXISTS (SELECT 1 FROM @Updated)
+        BEGIN
+          DECLARE @unitPrice INT = (SELECT TOP 1 Price FROM @Updated);
+          INSERT INTO Orders (OrderId, UserId, EventId, TotalAmount, Status, HoldExpiresAt)
+          VALUES (@oid, @uid, @eid, @unitPrice * @qty, N'PENDING', DATEADD(SECOND, @holdSec, SYSDATETIME()));
+
+          INSERT INTO OrderItems (OrderId, ZoneId, Quantity, UnitPrice)
+          VALUES (@oid, @zid, @qty, @unitPrice);
+
+          COMMIT TRAN;
+          SELECT 1 AS ok, u.ZoneId, u.Code, u.Name, u.Price, u.Remaining,
+                 DATEDIFF(SECOND, SYSDATETIME(), o.HoldExpiresAt) AS remainingSeconds
+          FROM @Updated u
+          JOIN Orders o ON o.OrderId = @oid;
+        END
+        ELSE
+        BEGIN
+          COMMIT TRAN;
+          SELECT 0 AS ok, ZoneId, Name, Remaining
+          FROM Zones
+          WHERE ZoneId = @zid AND EventId = @eid;
+        END
       `);
 
-    await pool
-      .request()
-      .input('oid', sql.NVarChar, orderId)
-      .input('zid', sql.Int, zoneId)
-      .input('qty', sql.Int, qty)
-      .input('price', sql.Int, zone.Price)
-      .query(`
-        INSERT INTO OrderItems (OrderId, ZoneId, Quantity, UnitPrice)
-        VALUES (@oid, @zid, @qty, @price)
-      `);
+    const row = result.recordset[0];
+    if (!row) {
+      return res.status(404).json({ error: 'Không tìm thấy hạng vé.' });
+    }
+    if (!row.ok) {
+      return res.status(400).json({
+        error: `Khu vực ${row.Name} chỉ còn ${row.Remaining} vé.`,
+      });
+    }
+
+    const totalAmount = row.Price * qty;
+    const remainingSeconds = Math.max(0, row.remainingSeconds ?? holdSec);
+    const expiresIso = new Date(Date.now() + remainingSeconds * 1000).toISOString();
 
     res.json({
       orderId,
       eventId,
       zone: {
-        zoneId: zone.ZoneId,
-        code: zone.Code,
-        name: zone.Name,
-        price: zone.Price,
-        remaining: zone.Remaining - qty,
+        zoneId: row.ZoneId,
+        code: row.Code,
+        name: row.Name,
+        price: row.Price,
+        remaining: row.Remaining,
       },
       quantity: qty,
       totalAmount,
       status: 'PENDING',
-      holdExpiresAt: holdExpiresAtClient.toISOString(),
+      holdExpiresAt: expiresIso,
+      expires_at: expiresIso,
+      remainingSeconds,
     });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
 
-app.post('/api/orders/:id/pay', authMiddleware, async (req, res) => {
+// [DKAL-47] Lấy trạng thái & thời gian hết hạn giữ chỗ từ server (đồng bộ sau khi nhấn F5)
+app.get('/api/orders/:id', authMiddleware, async (req, res) => {
   try {
-    const { paymentMethod } = req.body;
-    const provider = paymentMethod === 'MOMO' ? 'MOMO' : 'VNPAY';
     const pool = await getPool();
     await releaseExpiredOrders(pool);
 
@@ -400,26 +451,99 @@ app.post('/api/orders/:id/pay', authMiddleware, async (req, res) => {
       .request()
       .input('oid', sql.NVarChar, req.params.id)
       .input('uid', sql.Int, req.user.userId)
-      .query('SELECT * FROM Orders WHERE OrderId = @oid AND UserId = @uid');
+      .query(`
+        SELECT o.OrderId, o.EventId, o.TotalAmount, o.Status, o.PaymentMethod,
+               DATEDIFF(SECOND, SYSDATETIME(), o.HoldExpiresAt) AS RemainingSeconds,
+               e.Title AS EventTitle,
+               oi.Quantity, z.ZoneId, z.Code AS ZoneCode, z.Name AS ZoneName, z.Price AS ZonePrice, z.Remaining AS ZoneRemaining
+        FROM Orders o
+        JOIN Events e ON e.EventId = o.EventId
+        JOIN OrderItems oi ON oi.OrderId = o.OrderId
+        JOIN Zones z ON z.ZoneId = oi.ZoneId
+        WHERE o.OrderId = @oid AND o.UserId = @uid
+      `);
 
-    if (!oRes.recordset.length) return res.status(404).json({ error: 'Không tìm thấy đơn hàng.' });
+    if (!oRes.recordset.length) {
+      return res.status(404).json({ error: 'Không tìm thấy đơn hàng.' });
+    }
+    const row = oRes.recordset[0];
+    const remainingSeconds = row.Status === 'PENDING' ? Math.max(0, row.RemainingSeconds) : 0;
+    const expiresIso = new Date(Date.now() + remainingSeconds * 1000).toISOString();
+
+    res.json({
+      orderId: row.OrderId,
+      eventId: row.EventId,
+      eventTitle: row.EventTitle,
+      status: row.Status,
+      paymentMethod: row.PaymentMethod,
+      totalAmount: row.TotalAmount,
+      quantity: row.Quantity,
+      zone: {
+        zoneId: row.ZoneId,
+        code: row.ZoneCode,
+        name: row.ZoneName,
+        price: row.ZonePrice,
+        remaining: row.ZoneRemaining,
+      },
+      holdExpiresAt: expiresIso,
+      expires_at: expiresIso,
+      remainingSeconds,
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Helper dùng chung cho cả /api/orders/:id/pay và Webhook VNPay/MoMo Sandbox ([DKAL-14, DKAL-23])
+async function completeOrderPayment({ pool, orderId, userId = null, provider, transactionRef, isWebhook = false }) {
+  await releaseExpiredOrders(pool);
+  const tx = new sql.Transaction(pool);
+  await tx.begin();
+  try {
+    const reqOrder = new sql.Request(tx).input('oid', sql.NVarChar, orderId);
+    let where = 'OrderId = @oid';
+    if (!isWebhook && userId != null) {
+      reqOrder.input('uid', sql.Int, userId);
+      where += ' AND UserId = @uid';
+    }
+    const oRes = await reqOrder.query(`SELECT * FROM Orders WITH (ROWLOCK, UPDLOCK) WHERE ${where}`);
+    if (!oRes.recordset.length) {
+      await tx.rollback();
+      return { status: 404, body: { error: 'Không tìm thấy đơn hàng.' } };
+    }
     const order = oRes.recordset[0];
+
     if (order.Status === 'EXPIRED') {
-      return res.status(400).json({ error: 'Đơn giữ chỗ 10 phút đã hết hạn. Vui lòng đặt lại.' });
+      await tx.rollback();
+      return { status: 400, body: { error: 'Đơn giữ chỗ 10 phút đã hết hạn. Vui lòng đặt lại.' } };
+    }
+    if (order.Status === 'CANCELLED') {
+      await tx.rollback();
+      return { status: 400, body: { error: 'Đơn hàng này đã bị hủy.' } };
     }
     if (order.Status === 'PAID') {
-      return res.status(400).json({ error: 'Đơn hàng này đã được thanh toán.' });
+      const existingTickets = (
+        await new sql.Request(tx)
+          .input('oid', sql.NVarChar, order.OrderId)
+          .query('SELECT TicketCode FROM Tickets WHERE OrderId = @oid')
+      ).recordset.map((t) => t.TicketCode);
+      await tx.rollback();
+      if (isWebhook) {
+        return {
+          status: 200,
+          body: { ok: true, idempotent: true, orderId: order.OrderId, tickets: existingTickets },
+        };
+      }
+      return { status: 400, body: { error: 'Đơn hàng này đã được thanh toán.' } };
     }
 
-    await pool
-      .request()
+    await new sql.Request(tx)
       .input('oid', sql.NVarChar, order.OrderId)
       .input('pm', sql.NVarChar, provider)
       .query("UPDATE Orders SET Status = N'PAID', PaymentMethod = @pm, PaidAt = SYSDATETIME() WHERE OrderId = @oid");
 
-    const txRef = `${provider}${Date.now()}`;
-    await pool
-      .request()
+    const txRef = transactionRef || `${provider}${Date.now()}`;
+    await new sql.Request(tx)
       .input('oid', sql.NVarChar, order.OrderId)
       .input('prov', sql.NVarChar, provider)
       .input('ref', sql.NVarChar, txRef)
@@ -429,12 +553,15 @@ app.post('/api/orders/:id/pay', authMiddleware, async (req, res) => {
         VALUES (@oid, @prov, @ref, @amt, N'SUCCESS')
       `);
 
-    // Sinh vé điện tử QR cho từng vé trong OrderItems
     const items = (
-      await pool
-        .request()
+      await new sql.Request(tx)
         .input('oid', sql.NVarChar, order.OrderId)
-        .query('SELECT ZoneId, Quantity FROM OrderItems WHERE OrderId = @oid')
+        .query(`
+          SELECT oi.ZoneId, oi.Quantity, z.Name AS ZoneName
+          FROM OrderItems oi
+          JOIN Zones z ON z.ZoneId = oi.ZoneId
+          WHERE oi.OrderId = @oid
+        `)
     ).recordset;
 
     const createdTickets = [];
@@ -442,11 +569,10 @@ app.post('/api/orders/:id/pay', authMiddleware, async (req, res) => {
       for (let i = 0; i < it.Quantity; i++) {
         const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
         const code = `DKAL-${order.EventId.replace('-', '')}-${rand}`;
-        await pool
-          .request()
+        await new sql.Request(tx)
           .input('code', sql.NVarChar, code)
           .input('oid', sql.NVarChar, order.OrderId)
-          .input('uid', sql.Int, req.user.userId)
+          .input('uid', sql.Int, order.UserId)
           .input('eid', sql.NVarChar, order.EventId)
           .input('zid', sql.Int, it.ZoneId)
           .query(`
@@ -457,11 +583,147 @@ app.post('/api/orders/:id/pay', authMiddleware, async (req, res) => {
       }
     }
 
-    res.json({ ok: true, orderId: order.OrderId, transactionRef: txRef, tickets: createdTickets });
+    const metaRes = await new sql.Request(tx)
+      .input('uid', sql.Int, order.UserId)
+      .input('eid', sql.NVarChar, order.EventId)
+      .query(`
+        SELECT u.FullName, u.Email, e.Title AS EventTitle, e.Venue, e.EventDate
+        FROM Users u, Events e
+        WHERE u.UserId = @uid AND e.EventId = @eid
+      `);
+
+    await tx.commit();
+
+    const meta = metaRes.recordset[0] || {};
+    let emailNotification = null;
+    if (meta.Email) {
+      emailNotification = sendTicketConfirmationEmail({
+        toEmail: meta.Email,
+        customerName: meta.FullName,
+        orderId: order.OrderId,
+        eventTitle: meta.EventTitle,
+        venue: meta.Venue,
+        eventDateDisplay: meta.EventDate ? formatDateVN(meta.EventDate) : '',
+        zoneName: items.map((i) => i.ZoneName).join(', '),
+        paymentMethod: provider,
+        transactionRef: txRef,
+        totalAmount: order.TotalAmount,
+        tickets: createdTickets,
+      });
+    }
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        orderId: order.OrderId,
+        transactionRef: txRef,
+        tickets: createdTickets,
+        emailNotification,
+      },
+    };
+  } catch (err) {
+    try {
+      await tx.rollback();
+    } catch {
+      // ignore
+    }
+    throw err;
+  }
+}
+
+app.post('/api/orders/:id/pay', authMiddleware, async (req, res) => {
+  try {
+    const provider = req.body.paymentMethod === 'MOMO' ? 'MOMO' : 'VNPAY';
+    const pool = await getPool();
+    const result = await completeOrderPayment({
+      pool,
+      orderId: req.params.id,
+      userId: req.user.userId,
+      provider,
+      isWebhook: false,
+    });
+    res.status(result.status).json(result.body);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
+
+// [DKAL-23, DKAL-14] Khởi tạo phiên thanh toán Sandbox VNPay / MoMo & ký HMAC
+app.post('/api/payments/sandbox/create', authMiddleware, async (req, res) => {
+  try {
+    const { orderId, paymentMethod } = req.body;
+    const provider = paymentMethod === 'MOMO' ? 'MOMO' : 'VNPAY';
+    const pool = await getPool();
+    const oRes = await pool
+      .request()
+      .input('oid', sql.NVarChar, orderId)
+      .input('uid', sql.Int, req.user.userId)
+      .query('SELECT OrderId, TotalAmount, Status FROM Orders WHERE OrderId = @oid AND UserId = @uid');
+
+    if (!oRes.recordset.length) return res.status(404).json({ error: 'Không tìm thấy đơn hàng.' });
+    const order = oRes.recordset[0];
+    if (order.Status !== 'PENDING') {
+      return res.status(400).json({ error: `Đơn hàng đang ở trạng thái ${order.Status}, không thể thanh toán.` });
+    }
+
+    const transactionRef = `${provider}-SBX-${Date.now()}`;
+    const signature = crypto
+      .createHmac('sha256', WEBHOOK_SECRET)
+      .update(`${order.OrderId}|${provider}|${transactionRef}|${order.TotalAmount}`)
+      .digest('hex');
+
+    res.json({
+      ok: true,
+      orderId: order.OrderId,
+      provider,
+      transactionRef,
+      amount: order.TotalAmount,
+      signature,
+      sandboxUrl: `https://sandbox.${provider.toLowerCase()}.vn/pay?orderId=${encodeURIComponent(order.OrderId)}&ref=${encodeURIComponent(transactionRef)}`,
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// [DKAL-23, DKAL-14] Webhook nhận kết quả thanh toán từ VNPay / MoMo Sandbox
+async function handlePaymentWebhook(req, res) {
+  try {
+    const providerRaw = req.params.provider || req.body.provider || 'VNPAY';
+    const provider = String(providerRaw).toUpperCase() === 'MOMO' ? 'MOMO' : 'VNPAY';
+    const { orderId, transactionRef, amount, status = 'SUCCESS', signature } = req.body;
+
+    if (!orderId) return res.status(400).json({ error: 'Thiếu orderId trong webhook.' });
+    if (signature) {
+      const expected = crypto
+        .createHmac('sha256', WEBHOOK_SECRET)
+        .update(`${orderId}|${provider}|${transactionRef || ''}|${amount || ''}`)
+        .digest('hex');
+      if (signature !== expected) {
+        return res.status(401).json({ error: 'Chữ ký webhook không hợp lệ.' });
+      }
+    }
+    if (String(status).toUpperCase() !== 'SUCCESS') {
+      return res.status(400).json({ ok: false, error: 'Giao dịch thanh toán không thành công.' });
+    }
+
+    const pool = await getPool();
+    const result = await completeOrderPayment({
+      pool,
+      orderId,
+      provider,
+      transactionRef,
+      isWebhook: true,
+    });
+    res.status(result.status).json(result.body);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+}
+
+app.post('/api/payments/webhook', handlePaymentWebhook);
+app.post('/api/payments/webhook/:provider', handlePaymentWebhook);
 
 app.post('/api/orders/:id/cancel', authMiddleware, async (req, res) => {
   try {
@@ -807,5 +1069,21 @@ app.get('/api/admin/export-tickets', authMiddleware, requireRole('ADMIN', 'ORGAN
   }
 });
 
-const PORT = 5000;
-app.listen(PORT, () => console.log(`DKAL API dang chay tai http://localhost:${PORT} (thu /api/health)`));
+const PORT = process.env.PORT || 5000;
+
+// Tự động giải phóng vé hết hạn giữ chỗ mỗi 15 giây (DKAL-13 AC-2)
+const releaseTimer = setInterval(async () => {
+  try {
+    const pool = await getPool();
+    await releaseExpiredOrders(pool);
+  } catch {
+    // Bỏ qua nếu DB chưa sẵn sàng
+  }
+}, 15000);
+releaseTimer.unref();
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
+  app.listen(PORT, () => console.log(`DKAL API dang chay tai http://localhost:${PORT} (thu /api/health)`));
+}
+
+export { app, getPool, releaseExpiredOrders };
