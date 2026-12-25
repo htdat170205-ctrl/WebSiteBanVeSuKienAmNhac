@@ -216,5 +216,4 @@ INSERT dbo.Tickets (TicketCode, OrderId, UserId, EventId, ZoneId, Status) VALUES
 INSERT dbo.Payments (OrderId, Provider, TransactionRef, Amount, Status) VALUES
  (N'ORD-20261205-001', N'VNPAY', N'VNP202612050001', 1800000, N'SUCCESS'),
  (N'ORD-20261205-002', N'MOMO',  N'MOMO202612050002', 1300000, N'SUCCESS');
->>>>>>> origin/main
 GO
