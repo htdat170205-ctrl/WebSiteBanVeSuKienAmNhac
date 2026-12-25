@@ -141,25 +141,71 @@ function downloadTicketPng(ticket) {
 // =========================================================================
 // 1. MÀN HÌNH THANH TOÁN & ĐỒNG HỒ ĐẾM NGƯỢC GIỮ CHỖ 10 PHÚT ([DKAL-13, 14, 47])
 // =========================================================================
-export function CheckoutView({ pendingOrder, onPaySuccess, onCancelOrder, apiUrl, token }) {
+export function CheckoutView({ pendingOrder, onPaySuccess, onCancelOrder, onOrderExpired, apiUrl, token }) {
   const [paymentMethod, setPaymentMethod] = useState('VNPAY');
+  const [syncedExpiresAt, setSyncedExpiresAt] = useState(pendingOrder.holdExpiresAt || pendingOrder.expires_at);
+  const [serverStatus, setServerStatus] = useState(pendingOrder.status || 'PENDING');
   const [secondsLeft, setSecondsLeft] = useState(() =>
-    Math.max(0, Math.floor((new Date(pendingOrder.holdExpiresAt).getTime() - Date.now()) / 1000))
+    Math.max(0, Math.floor((new Date(pendingOrder.holdExpiresAt || pendingOrder.expires_at).getTime() - Date.now()) / 1000))
   );
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState('');
 
-  // Tính thời gian còn lại từ mốc holdExpiresAt của server -> nhấn F5 KHÔNG bị reset!
+  // [DKAL-47] Đồng bộ expires_at từ backend API khi mount / tải lại trang (F5) -> KHÔNG reset đồng hồ
+  useEffect(() => {
+    let active = true;
+    if (!token || !pendingOrder?.orderId) return;
+    fetch(`${apiUrl}/orders/${pendingOrder.orderId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setServerStatus(data.status);
+        const exp = data.expires_at || data.holdExpiresAt;
+        if (exp) {
+          setSyncedExpiresAt(exp);
+          const diff = Math.max(0, Math.floor((new Date(exp).getTime() - Date.now()) / 1000));
+          setSecondsLeft(diff);
+        }
+        if (data.status === 'EXPIRED' && onOrderExpired) {
+          onOrderExpired(pendingOrder.orderId);
+        }
+      })
+      .catch(() => {
+        // Giữ nguyên mốc syncedExpiresAt hiện có nếu offline
+      });
+    return () => {
+      active = false;
+    };
+  }, [apiUrl, pendingOrder?.orderId, token, onOrderExpired]);
+
+  // Tính thời gian còn lại từ mốc syncedExpiresAt của server
   useEffect(() => {
     const timer = setInterval(() => {
       const diff = Math.max(
         0,
-        Math.floor((new Date(pendingOrder.holdExpiresAt).getTime() - Date.now()) / 1000)
+        Math.floor((new Date(syncedExpiresAt).getTime() - Date.now()) / 1000)
       );
       setSecondsLeft(diff);
     }, 1000);
     return () => clearInterval(timer);
-  }, [pendingOrder.holdExpiresAt]);
+  }, [syncedExpiresAt]);
+
+  // [DKAL-13 AC-2] Khi đồng hồ về 00:00, tự động đồng bộ backend để giải phóng vé về kho
+  useEffect(() => {
+    if (secondsLeft > 0 || serverStatus !== 'PENDING') return;
+    setServerStatus('EXPIRED');
+    if (token && pendingOrder?.orderId) {
+      fetch(`${apiUrl}/orders/${pendingOrder.orderId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+        .then(() => {
+          if (onOrderExpired) onOrderExpired(pendingOrder.orderId);
+        })
+        .catch(() => {});
+    }
+  }, [secondsLeft, serverStatus, apiUrl, pendingOrder?.orderId, token, onOrderExpired]);
 
   const mins = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
   const secs = String(secondsLeft % 60).padStart(2, '0');
