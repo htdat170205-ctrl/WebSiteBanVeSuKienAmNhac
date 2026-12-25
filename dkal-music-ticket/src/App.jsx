@@ -210,14 +210,22 @@ export default function App() {
   const handlePaySuccess = (payResult) => {
     setPendingOrder(null);
     localStorage.removeItem('dkal_pending_order');
+    const emailNote = payResult.emailNotification?.sent
+      ? ` Hệ thống đã gửi email tự động kèm mã QR tới ${payResult.emailNotification.to}.`
+      : '';
     setLastBookingNote(
-      `Đơn hàng ${payResult.orderId} đã thanh toán thành công (Mã GD: ${payResult.transactionRef}). Đã phát hành ${payResult.tickets.length} vé điện tử QR: ${payResult.tickets.join(', ')}.`
+      `Đơn hàng ${payResult.orderId} đã thanh toán thành công (Mã GD: ${payResult.transactionRef}). Đã phát hành ${payResult.tickets.length} vé điện tử QR: ${payResult.tickets.join(', ')}.${emailNote}`
     );
     fetchEventsAndRegions();
     fetchMyTickets();
     setActiveView('my-tickets');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  // Khi đơn giữ chỗ hết hạn 10 phút -> làm mới tồn kho sự kiện
+  const handleOrderExpired = useCallback(() => {
+    fetchEventsAndRegions();
+  }, [fetchEventsAndRegions]);
 
   // Hủy đơn giữ chỗ 10 phút & hoàn trả vé
   const handleCancelOrder = async (orderId) => {
@@ -530,6 +538,7 @@ export default function App() {
             pendingOrder={pendingOrder}
             onPaySuccess={handlePaySuccess}
             onCancelOrder={handleCancelOrder}
+            onOrderExpired={handleOrderExpired}
             apiUrl={API}
             token={token}
           />
