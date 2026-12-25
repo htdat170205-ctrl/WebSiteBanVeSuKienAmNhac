@@ -349,13 +349,102 @@ export default function EventDetailView({
             </select>
           </div>
 
-          {/* Minh họa sân khấu */}
+          {/* Minh họa sân khấu & Sơ đồ sân khấu SVG tương tác ([DKAL-42]) */}
           <div className="rounded-2xl bg-slate-950 border border-slate-800 p-5 space-y-5">
             <div className="mx-auto max-w-md py-3 rounded-b-[40px] bg-gradient-to-r from-emerald-500/25 via-cyan-400/35 to-emerald-500/25 border border-emerald-400/50 text-center">
               <span className="text-xs font-extrabold tracking-[0.25em] text-emerald-200 uppercase">
                 SÂN KHẤU CHÍNH • MAIN STAGE
               </span>
             </div>
+
+            {/* Sơ đồ sân khấu tương tác dạng SVG theo tầng khu vực (nhấn để chọn khu vực) */}
+            {zones.length > 0 && (
+              <div className="rounded-xl bg-slate-900/60 border border-slate-800/90 p-3">
+                <svg
+                  viewBox="0 0 600 170"
+                  className="w-full h-auto max-h-44 select-none"
+                  role="img"
+                  aria-label="Sơ đồ sân khấu tương tác chọn khu vực vé"
+                >
+                  <path
+                    d="M 150 6 L 450 6 L 420 34 L 180 34 Z"
+                    fill="rgba(16, 185, 129, 0.18)"
+                    stroke="#34d399"
+                    strokeWidth="1.5"
+                  />
+                  <text
+                    x="300"
+                    y="24"
+                    textAnchor="middle"
+                    fill="#a7f3d0"
+                    fontSize="11"
+                    fontWeight="bold"
+                    letterSpacing="2"
+                  >
+                    STAGE / SÂN KHẤU
+                  </text>
+
+                  {[...zones]
+                    .sort((a, b) => b.price - a.price)
+                    .map((zone, i, arr) => {
+                      const isSoldOut = zone.remaining <= 0;
+                      const isSelected =
+                        selectedZone &&
+                        selectedZone.zoneId === zone.zoneId &&
+                        selectedZone.code === zone.code;
+                      const rowH = Math.min(34, 118 / Math.max(1, arr.length));
+                      const y = 44 + i * (rowH + 6);
+                      const width = Math.min(540, 260 + i * 75);
+                      const x = (600 - width) / 2;
+                      const fill = isSoldOut
+                        ? 'rgba(30, 41, 59, 0.55)'
+                        : isSelected
+                        ? 'rgba(16, 185, 129, 0.30)'
+                        : zone.remaining <= 15
+                        ? 'rgba(245, 158, 11, 0.18)'
+                        : 'rgba(59, 130, 246, 0.16)';
+                      const stroke = isSoldOut
+                        ? '#475569'
+                        : isSelected
+                        ? '#34d399'
+                        : zone.remaining <= 15
+                        ? '#fbbf24'
+                        : '#60a5fa';
+
+                      return (
+                        <g
+                          key={zone.zoneId || zone.code || i}
+                          onMouseEnter={() => setHoveredZone(zone)}
+                          onMouseLeave={() => setHoveredZone(null)}
+                          onClick={() => handleSelectZone(zone)}
+                          style={{ cursor: isSoldOut ? 'not-allowed' : 'pointer' }}
+                        >
+                          <rect
+                            x={x}
+                            y={y}
+                            width={width}
+                            height={rowH}
+                            rx="8"
+                            fill={fill}
+                            stroke={stroke}
+                            strokeWidth={isSelected && !isSoldOut ? '2.5' : '1.2'}
+                          />
+                          <text
+                            x="300"
+                            y={y + rowH / 2 + 4}
+                            textAnchor="middle"
+                            fill={isSoldOut ? '#64748b' : '#f8fafc'}
+                            fontSize="11"
+                            fontWeight="bold"
+                          >
+                            {zone.code} • {formatVND(zone.price)} ({isSoldOut ? 'Sold Out' : `Còn ${zone.remaining}`})
+                          </text>
+                        </g>
+                      );
+                    })}
+                </svg>
+              </div>
+            )}
 
             {/* [DKAL-12] Thanh thông tin chi tiết khi di chuột (hover) hoặc chạm (tap) vào khu vực (AC-2) */}
             {(() => {
