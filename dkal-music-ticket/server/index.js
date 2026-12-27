@@ -782,6 +782,40 @@ app.get('/api/tickets/my', authMiddleware, async (req, res) => {
       r.recordset.map((t) => ({
         ...t,
         eventDateDisplay: formatDateVN(t.eventDate),
+        checkedInAtDisplay: t.checkedInAt ? formatDateVN(t.checkedInAt) : null,
+      }))
+    );
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// [DKAL-17] Lấy lịch sử đơn hàng của người dùng hiện tại (PAID / PENDING / EXPIRED / CANCELLED)
+app.get('/api/orders/my', authMiddleware, async (req, res) => {
+  try {
+    const pool = await getPool();
+    await releaseExpiredOrders(pool);
+    const r = await pool
+      .request()
+      .input('uid', sql.Int, req.user.userId)
+      .query(`
+        SELECT o.OrderId AS orderId, o.TotalAmount AS totalAmount, o.Status AS status,
+               o.PaymentMethod AS paymentMethod, o.CreatedAt AS createdAt, o.PaidAt AS paidAt,
+               e.EventId AS eventId, e.Title AS eventTitle, reg.Name AS regionName,
+               z.Code AS zoneCode, z.Name AS zoneName, oi.Quantity AS quantity, oi.UnitPrice AS unitPrice
+        FROM Orders o
+        JOIN Events e ON e.EventId = o.EventId
+        JOIN Regions reg ON reg.RegionId = e.RegionId
+        JOIN OrderItems oi ON oi.OrderId = o.OrderId
+        JOIN Zones z ON z.ZoneId = oi.ZoneId
+        WHERE o.UserId = @uid
+        ORDER BY o.CreatedAt DESC
+      `);
+    res.json(
+      r.recordset.map((o) => ({
+        ...o,
+        createdAtDisplay: formatDateVN(o.createdAt),
+        paidAtDisplay: o.paidAt ? formatDateVN(o.paidAt) : null,
       }))
     );
   } catch (e) {

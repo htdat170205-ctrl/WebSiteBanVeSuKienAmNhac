@@ -548,6 +548,9 @@ export default function App() {
             loading={loadingTickets}
             onBack={() => setActiveView('home')}
             lastNotification={lastBookingNote}
+            apiUrl={API}
+            token={token}
+            onRefreshTickets={fetchMyTickets}
           />
         ) : activeView === 'profile' && currentUser ? (
           <ProfilePageView
