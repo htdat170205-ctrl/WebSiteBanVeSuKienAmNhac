@@ -7,6 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import sql from 'mssql/msnodesqlv8.js';
+import { answerChatbotQuestion, CHATBOT_QUICK_SUGGESTIONS } from './chatbotService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -838,6 +839,34 @@ app.get('/api/admin/export-tickets', authMiddleware, requireRole('ADMIN', 'ORGAN
     res.send(csv);
   } catch (e) {
     res.status(500).json({ error: e.message });
+  }
+});
+
+// ==================== 6. CHATBOT AI SERVICE (RAG + LLM + GUARDRAILS) [DKAL-24, DKAL-15] ====================
+app.get('/api/chatbot/suggestions', (_req, res) => {
+  res.json({
+    ok: true,
+    engine: process.env.GEMINI_API_KEY ? 'RAG + Gemini LLM' : 'SQL Server RAG Engine',
+    suggestions: CHATBOT_QUICK_SUGGESTIONS,
+  });
+});
+
+app.post('/api/chatbot/ask', async (req, res) => {
+  try {
+    const { message, history = [] } = req.body || {};
+    if (!message || !String(message).trim()) {
+      return res.status(400).json({ error: 'Vui lòng nhập nội dung câu hỏi cho Chatbot AI.' });
+    }
+    const pool = await getPool();
+    const liveEvents = await hydrateEvents(pool);
+    const result = await answerChatbotQuestion({
+      message: String(message),
+      events: liveEvents,
+      history: Array.isArray(history) ? history : [],
+    });
+    res.json(result);
+  } catch (e) {
+    res.status(500).json({ error: `Lỗi dịch vụ Chatbot AI: ${e.message}` });
   }
 });
 
