@@ -5,7 +5,19 @@ export const REGIONS = [
   { id: 'HN', name: 'Hà Nội', shortName: 'Hà Nội', aliases: ['HN', 'Thủ đô'], count: 3 },
   { id: 'DL', name: 'Đà Lạt', shortName: 'Đà Lạt', aliases: ['Lâm Đồng', 'Đà Lạt'], count: 2 },
   { id: 'DN', name: 'Đà Nẵng', shortName: 'Đà Nẵng', aliases: ['ĐN', 'Miền Trung'], count: 2 },
+  { id: 'CT', name: 'Cần Thơ', shortName: 'Cần Thơ', aliases: ['Miền Tây'], count: 0 },
+  { id: 'HP', name: 'Hải Phòng', shortName: 'Hải Phòng', aliases: ['Đất Cảng'], count: 0 },
 ];
+
+// [DKAL-10] Bản đồ khu vực lân cận để gợi ý khi khu vực được chọn chưa có sự kiện mở bán
+export const NEARBY_REGIONS = {
+  HCM: ['DL', 'DN', 'HN'],
+  HN: ['DN', 'DL', 'HCM'],
+  DL: ['HCM', 'DN', 'HN'],
+  DN: ['DL', 'HN', 'HCM'],
+  CT: ['HCM', 'DL', 'DN'],
+  HP: ['HN', 'DN', 'HCM'],
+};
 
 // [1.2.7] Phân loại danh mục sự kiện âm nhạc trên trang chủ
 export const CATEGORIES = [
