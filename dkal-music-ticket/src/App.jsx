@@ -31,13 +31,13 @@ import {
   NEARBY_REGIONS,
   CATEGORIES,
   EVENTS_DATA as MOCK_EVENTS,
-  CHATBOT_FAQS,
 } from './data/mockEvents';
 import EventDetailView from './components/EventDetailView';
 import AuthProfileModal from './components/AuthProfileModal';
 import ProfilePageView from './components/ProfilePageView';
 import { CheckoutView, MyTicketsView } from './components/CheckoutTicketsView';
 import AdminDashboardView from './components/AdminDashboardView';
+import ChatbotWidget from './components/ChatbotWidget';
 
 const API = 'http://localhost:5000/api';
 
@@ -105,16 +105,6 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [priceFilter, setPriceFilter] = useState('ALL');
-
-  // Widget Chatbot AI
-  const [isChatOpen, setIsChatOpen] = useState(false);
-  const [chatInput, setChatInput] = useState('');
-  const [chatMessages, setChatMessages] = useState([
-    {
-      sender: 'bot',
-      text: 'Xin chào! Mình là DKAL AI Assistant 🎵. Bạn muốn tìm đêm nhạc/concert ở khu vực nào (TP.HCM/SG, Hà Nội, Đà Lạt, Đà Nẵng), gu nhạc hay ngân sách bao nhiêu?',
-    },
-  ]);
 
   // Tải dữ liệu sự kiện & khu vực từ SQL Server
   const fetchEventsAndRegions = useCallback(() => {
@@ -281,78 +271,6 @@ export default function App() {
   };
 
   const featuredEvents = useMemo(() => EVENTS_DATA.filter((e) => e.featured), [EVENTS_DATA]);
-
-  // [DKAL-10] AC-2: Kiểm tra khu vực có sự kiện mở bán hay chưa & gợi ý sự kiện nổi bật ở khu vực lân cận
-  const selectedRegionObj = useMemo(
-    () => REGIONS.find((r) => r.id === selectedRegion) || null,
-    [REGIONS, selectedRegion]
-  );
-
-  const hasOpenEventsInRegion = useMemo(() => {
-    if (selectedRegion === 'ALL') return true;
-    return EVENTS_DATA.some(
-      (evt) => evt.regionId === selectedRegion && evt.status !== 'SOLD_OUT'
-    );
-  }, [EVENTS_DATA, selectedRegion]);
-
-  const nearbySuggestions = useMemo(() => {
-    const nearbyIds = NEARBY_REGIONS[selectedRegion] || [];
-    const openEvents = EVENTS_DATA.filter((e) => e.status !== 'SOLD_OUT');
-    const prioritized = [];
-
-    for (const rId of nearbyIds) {
-      const matches = openEvents
-        .filter((e) => e.regionId === rId)
-        .sort((a, b) => Number(b.featured) - Number(a.featured));
-      prioritized.push(...matches);
-    }
-
-    if (prioritized.length === 0) {
-      return openEvents
-        .filter((e) => e.regionId !== selectedRegion)
-        .sort((a, b) => Number(b.featured) - Number(a.featured))
-        .slice(0, 3);
-    }
-
-    return prioritized.slice(0, 3);
-  }, [EVENTS_DATA, selectedRegion]);
-
-  // Xử lý Chatbot AI
-  const handleSendChat = (customQuestion) => {
-    const questionText = customQuestion || chatInput;
-    if (!questionText.trim()) return;
-    setChatMessages((prev) => [...prev, { sender: 'user', text: questionText }]);
-    if (!customQuestion) setChatInput('');
-
-    const q = questionText.toLowerCase();
-    let reply = '';
-    if (q.includes('sg') || q.includes('sài gòn') || q.includes('hcm') || q.includes('hồ chí minh')) {
-      reply =
-        '📍 Tại khu vực TP. Hồ Chí Minh (SG), hiện có 4 sự kiện nổi bật:\n' +
-        '1. ANH TRAI SAY HI CONCERT 2026 (19/12): Vé từ 800.000đ | SVIP 4.500.000đ.\n' +
-        '2. HOZO SUPER FEST 2026 (22/12): Vé từ 350.000đ - VIP 1.500.000đ.\n' +
-        '3. RAVVOLUTION EDM FESTIVAL (26/12): Vé từ 950.000đ - VVIP 5.000.000đ.\n' +
-        '4. RAP VIỆT ALL-STAR CONCERT (28/12): Vé từ 700.000đ - VIP 3.200.000đ.';
-    } else if (q.includes('hà nội') || q.includes('hn')) {
-      reply =
-        '📍 Tại Hà Nội có: Những Thành Phố Mơ Màng (24/12, vé từ 650.000đ) và STORII Concert 03 (03/01/2027, đã Sold Out).';
-    } else if (q.includes('đà lạt') || q.includes('acoustic') || q.includes('indie')) {
-      reply =
-        '🌲 Gợi ý Indie/Acoustic Đà Lạt: Mây Lang Thang (20/12, từ 500.000đ) và Soul of the Forest Hồ Tuyền Lâm (05/01/2027, từ 550.000đ).';
-    } else if (q.includes('đà nẵng') || q.includes('countdown')) {
-      reply =
-        '🎆 Tại Đà Nẵng có ĐÀ NẴNG BEACH COUNTDOWN 2027 (31/12, Công viên Biển Đông), giá vé từ 450.000đ - VIP 2.500.000đ.';
-    } else {
-      const matchedFaq = CHATBOT_FAQS.find((f) => f.question.toLowerCase() === q);
-      reply = matchedFaq
-        ? matchedFaq.answer
-        : 'Bạn có thể chọn nhanh khu vực trên Trang chủ hoặc hỏi mình về giá vé VIP, lịch diễn tại SG, Hà Nội, Đà Lạt, Đà Nẵng nhé!';
-    }
-
-    setTimeout(() => {
-      setChatMessages((prev) => [...prev, { sender: 'bot', text: reply }]);
-    }, 300);
-  };
 
   const renderCategoryIcon = (iconName) => {
     switch (iconName) {
@@ -1128,83 +1046,12 @@ export default function App() {
         />
       )}
 
-      {/* WIDGET CHATBOT AI */}
-      <div className="fixed bottom-5 right-5 z-40">
-        {isChatOpen ? (
-          <div className="w-80 sm:w-96 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl overflow-hidden flex flex-col">
-            <div className="p-3.5 bg-gradient-to-r from-violet-600 to-indigo-600 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Bot className="w-5 h-5" />
-                <div>
-                  <h4 className="text-xs font-bold">Trợ Lý Chatbot AI (DKAL)</h4>
-                  <p className="text-[10px] text-indigo-200">
-                    Tư vấn vé theo khu vực, gu nhạc & ngân sách
-                  </p>
-                </div>
-              </div>
-              <button onClick={() => setIsChatOpen(false)} className="p-1 rounded hover:bg-white/10">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-3 h-72 overflow-y-auto space-y-2.5 bg-slate-950 text-xs">
-              {chatMessages.map((m, idx) => (
-                <div
-                  key={idx}
-                  className={`flex ${m.sender === 'user' ? 'justify-end' : 'justify-start'}`}
-                >
-                  <div
-                    className={`max-w-[85%] p-2.5 rounded-xl whitespace-pre-line leading-relaxed ${
-                      m.sender === 'user'
-                        ? 'bg-emerald-500 text-slate-950 font-semibold'
-                        : 'bg-slate-800 text-slate-200 border border-slate-700'
-                    }`}
-                  >
-                    {m.text}
-                  </div>
-                </div>
-              ))}
-              <div className="pt-2 space-y-1.5">
-                <p className="text-[10px] text-slate-500 font-semibold">Câu hỏi gợi ý:</p>
-                {CHATBOT_FAQS.map((faq, i) => (
-                  <button
-                    key={i}
-                    onClick={() => handleSendChat(faq.question)}
-                    className="block w-full text-left p-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-slate-800 text-[11px] transition"
-                  >
-                    • {faq.question}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="p-2.5 bg-slate-900 border-t border-slate-800 flex items-center gap-2">
-              <input
-                type="text"
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleSendChat()}
-                placeholder="Hỏi giá vé VIP ở SG, Hà Nội, Đà Lạt..."
-                className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
-              />
-              <button
-                onClick={() => handleSendChat()}
-                className="p-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        ) : (
-          <button
-            onClick={() => setIsChatOpen(true)}
-            className="flex items-center gap-2 px-4 py-3 rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white font-bold text-xs shadow-xl shadow-indigo-500/30 transition hover:scale-105"
-          >
-            <Bot className="w-5 h-5" />
-            <span>Hỏi Chatbot AI</span>
-          </button>
-        )}
-      </div>
+      {/* WIDGET CHATBOT AI [DKAL-15, DKAL-24] */}
+      <ChatbotWidget
+        apiUrl={API}
+        events={EVENTS_DATA}
+        onSelectEvent={openEventDetail}
+      />
     </div>
   );
 }

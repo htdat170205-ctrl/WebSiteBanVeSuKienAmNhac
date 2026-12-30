@@ -7,7 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import sql from 'mssql/msnodesqlv8.js';
-import { sendTicketConfirmationEmail } from './emailService.js';
+import { answerChatbotQuestion, CHATBOT_QUICK_SUGGESTIONS } from './chatbotService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1103,21 +1103,33 @@ app.get('/api/admin/export-tickets', authMiddleware, requireRole('ADMIN', 'ORGAN
   }
 });
 
-const PORT = process.env.PORT || 5000;
+// ==================== 6. CHATBOT AI SERVICE (RAG + LLM + GUARDRAILS) [DKAL-24, DKAL-15] ====================
+app.get('/api/chatbot/suggestions', (_req, res) => {
+  res.json({
+    ok: true,
+    engine: process.env.GEMINI_API_KEY ? 'RAG + Gemini LLM' : 'SQL Server RAG Engine',
+    suggestions: CHATBOT_QUICK_SUGGESTIONS,
+  });
+});
 
-// Tự động giải phóng vé hết hạn giữ chỗ mỗi 15 giây (DKAL-13 AC-2)
-const releaseTimer = setInterval(async () => {
+app.post('/api/chatbot/ask', async (req, res) => {
   try {
+    const { message, history = [] } = req.body || {};
+    if (!message || !String(message).trim()) {
+      return res.status(400).json({ error: 'Vui lòng nhập nội dung câu hỏi cho Chatbot AI.' });
+    }
     const pool = await getPool();
-    await releaseExpiredOrders(pool);
-  } catch {
-    // Bỏ qua nếu DB chưa sẵn sàng
+    const liveEvents = await hydrateEvents(pool);
+    const result = await answerChatbotQuestion({
+      message: String(message),
+      events: liveEvents,
+      history: Array.isArray(history) ? history : [],
+    });
+    res.json(result);
+  } catch (e) {
+    res.status(500).json({ error: `Lỗi dịch vụ Chatbot AI: ${e.message}` });
   }
-}, 15000);
-releaseTimer.unref();
+});
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
-  app.listen(PORT, () => console.log(`DKAL API dang chay tai http://localhost:${PORT} (thu /api/health)`));
-}
-
-export { app, getPool, releaseExpiredOrders };
+const PORT = 5000;
+app.listen(PORT, () => console.log(`DKAL API dang chay tai http://localhost:${PORT} (thu /api/health)`));
