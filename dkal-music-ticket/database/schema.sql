@@ -1,4 +1,4 @@
-﻿-- Chay file nay trong SSMS (Connect: .\SQLEXPRESS) -> Bam Execute (F5)
+-- Chay file nay trong SSMS (Connect: .\SQLEXPRESS) -> Bam Execute (F5)
 -- Tong cong 10 bang (dat tieu chi M2: ERD >= 8 bang)
 IF DB_ID(N'DKAL_MusicTicket') IS NULL CREATE DATABASE DKAL_MusicTicket;
 GO

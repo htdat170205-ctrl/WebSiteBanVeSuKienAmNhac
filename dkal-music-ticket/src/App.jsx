@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import {
   REGIONS as MOCK_REGIONS,
+  NEARBY_REGIONS,
   CATEGORIES,
   EVENTS_DATA as MOCK_EVENTS,
 } from './data/mockEvents';
@@ -41,6 +42,22 @@ import ChatbotWidget from './components/ChatbotWidget';
 const API = 'http://localhost:5000/api';
 
 const formatVND = (amount) => new Intl.NumberFormat('vi-VN').format(amount || 0) + 'đ';
+
+// [DKAL-11] Chuẩn hóa chuỗi tiếng Việt không dấu để tìm kiếm nhanh & chính xác
+const normalizeText = (str = '') =>
+  str
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+
+// [DKAL-10] Tính giá vé thấp nhất từ danh sách hạng vé của sự kiện
+const getLowestPrice = (event) => {
+  if (event?.zones?.length) {
+    return Math.min(...event.zones.map((z) => z.price));
+  }
+  return event?.minPrice || 0;
+};
 
 export default function App() {
   // Dữ liệu sự kiện & khu vực từ SQL Server (fallback về mockEvents nếu API chưa bật)
@@ -86,6 +103,7 @@ export default function App() {
   const [selectedRegion, setSelectedRegion] = useState('ALL');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [dateFilter, setDateFilter] = useState('');
   const [priceFilter, setPriceFilter] = useState('ALL');
 
   // Tải dữ liệu sự kiện & khu vực từ SQL Server
@@ -182,14 +200,22 @@ export default function App() {
   const handlePaySuccess = (payResult) => {
     setPendingOrder(null);
     localStorage.removeItem('dkal_pending_order');
+    const emailNote = payResult.emailNotification?.sent
+      ? ` Hệ thống đã gửi email tự động kèm mã QR tới ${payResult.emailNotification.to}.`
+      : '';
     setLastBookingNote(
-      `Đơn hàng ${payResult.orderId} đã thanh toán thành công (Mã GD: ${payResult.transactionRef}). Đã phát hành ${payResult.tickets.length} vé điện tử QR: ${payResult.tickets.join(', ')}.`
+      `Đơn hàng ${payResult.orderId} đã thanh toán thành công (Mã GD: ${payResult.transactionRef}). Đã phát hành ${payResult.tickets.length} vé điện tử QR: ${payResult.tickets.join(', ')}.${emailNote}`
     );
     fetchEventsAndRegions();
     fetchMyTickets();
     setActiveView('my-tickets');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  // Khi đơn giữ chỗ hết hạn 10 phút -> làm mới tồn kho sự kiện
+  const handleOrderExpired = useCallback(() => {
+    fetchEventsAndRegions();
+  }, [fetchEventsAndRegions]);
 
   // Hủy đơn giữ chỗ 10 phút & hoàn trả vé
   const handleCancelOrder = async (orderId) => {
@@ -212,27 +238,37 @@ export default function App() {
     [EVENTS_DATA, selectedEventId]
   );
 
-  // Lọc danh sách sự kiện trên Trang chủ
+  // [DKAL-11] Lọc danh sách sự kiện trên Trang chủ (kết hợp Từ khóa + Khu vực + Thể loại + Ngày diễn + Mức giá)
   const filteredEvents = useMemo(() => {
+    const query = normalizeText(searchQuery.trim());
     return EVENTS_DATA.filter((evt) => {
       const matchRegion = selectedRegion === 'ALL' || evt.regionId === selectedRegion;
       const matchCategory = selectedCategory === 'ALL' || evt.category === selectedCategory;
-      const query = searchQuery.trim().toLowerCase();
+
+      const evtDate = evt.date ? String(evt.date).slice(0, 10) : '';
+      const matchDate = !dateFilter || evtDate === dateFilter;
+
       const matchSearch =
         !query ||
-        evt.title.toLowerCase().includes(query) ||
-        evt.venue.toLowerCase().includes(query) ||
-        evt.regionName.toLowerCase().includes(query) ||
-        evt.artists.some((a) => a.toLowerCase().includes(query));
+        normalizeText(evt.title).includes(query) ||
+        normalizeText(evt.venue).includes(query) ||
+        normalizeText(evt.regionName).includes(query) ||
+        normalizeText(evt.categoryName).includes(query) ||
+        evt.artists.some((a) => normalizeText(a).includes(query));
 
       let matchPrice = true;
       if (priceFilter === 'UNDER_700K') matchPrice = evt.minPrice < 700000;
       else if (priceFilter === '700K_TO_1M') matchPrice = evt.minPrice >= 700000 && evt.minPrice <= 1000000;
       else if (priceFilter === 'ABOVE_1M') matchPrice = evt.minPrice > 1000000;
 
-      return matchRegion && matchCategory && matchSearch && matchPrice;
+      return matchRegion && matchCategory && matchDate && matchSearch && matchPrice;
     });
-  }, [EVENTS_DATA, selectedRegion, selectedCategory, searchQuery, priceFilter]);
+  }, [EVENTS_DATA, selectedRegion, selectedCategory, dateFilter, searchQuery, priceFilter]);
+
+  const handleSearchSubmit = (e) => {
+    e.preventDefault();
+    document.getElementById('events-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const featuredEvents = useMemo(() => EVENTS_DATA.filter((e) => e.featured), [EVENTS_DATA]);
 
@@ -420,6 +456,7 @@ export default function App() {
             pendingOrder={pendingOrder}
             onPaySuccess={handlePaySuccess}
             onCancelOrder={handleCancelOrder}
+            onOrderExpired={handleOrderExpired}
             apiUrl={API}
             token={token}
           />
@@ -572,28 +609,40 @@ export default function App() {
                 </div>
 
                 {/* THANH TÌM KIẾM & BỘ LỌC KHU VỰC */}
-                <div className="mt-8 p-3 sm:p-4 rounded-2xl bg-slate-900/95 border border-slate-800 shadow-xl">
+                <form
+                  onSubmit={handleSearchSubmit}
+                  className="mt-8 p-3 sm:p-4 rounded-2xl bg-slate-900/95 border border-slate-800 shadow-xl"
+                >
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-                    <div className="md:col-span-5 relative">
-                      <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Tìm tên sự kiện, ca sĩ (Hà Anh Tuấn, HIEUTHUHAI...), địa điểm..."
-                        className="w-full pl-10 pr-8 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
-                      />
-                      {searchQuery && (
-                        <button
-                          onClick={() => setSearchQuery('')}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      )}
+                    <div className="md:col-span-4 relative flex gap-2">
+                      <div className="relative flex-1">
+                        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="Tìm tên show, nghệ sĩ (Hà Anh Tuấn, HIEUTHUHAI...)..."
+                          className="w-full pl-10 pr-8 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                        />
+                        {searchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery('')}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        type="submit"
+                        className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs sm:text-sm transition shrink-0"
+                      >
+                        Tìm kiếm
+                      </button>
                     </div>
 
-                    <div className="md:col-span-3 flex items-center bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5">
+                    <div className="md:col-span-2 flex items-center bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5">
                       <MapPin className="w-4 h-4 text-emerald-400 mr-2 shrink-0" />
                       <select
                         aria-label="Bộ lọc khu vực trang chủ"
@@ -603,10 +652,21 @@ export default function App() {
                       >
                         {REGIONS.map((reg) => (
                           <option key={reg.id} value={reg.id} className="bg-slate-900">
-                            Khu vực: {reg.name}
+                            {reg.name}
                           </option>
                         ))}
                       </select>
+                    </div>
+
+                    <div className="md:col-span-2 flex items-center bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5">
+                      <Calendar className="w-4 h-4 text-emerald-400 mr-2 shrink-0" />
+                      <input
+                        type="date"
+                        aria-label="Bộ lọc ngày diễn"
+                        value={dateFilter}
+                        onChange={(e) => setDateFilter(e.target.value)}
+                        className="w-full bg-transparent text-xs sm:text-sm text-white focus:outline-none cursor-pointer [color-scheme:dark]"
+                      />
                     </div>
 
                     <div className="md:col-span-3 flex items-center bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5">
@@ -626,10 +686,12 @@ export default function App() {
 
                     <div className="md:col-span-1 flex items-center justify-center">
                       <button
+                        type="button"
                         onClick={() => {
                           setSelectedRegion('ALL');
                           setSelectedCategory('ALL');
                           setSearchQuery('');
+                          setDateFilter('');
                           setPriceFilter('ALL');
                         }}
                         className="w-full h-full py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 transition"
@@ -649,6 +711,7 @@ export default function App() {
                       return (
                         <button
                           key={cat.id}
+                          type="button"
                           onClick={() => setSelectedCategory(cat.id)}
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 transition ${
                             active
@@ -662,12 +725,12 @@ export default function App() {
                       );
                     })}
                   </div>
-                </div>
+                </form>
               </div>
             </section>
 
             {/* DANH SÁCH THẺ SỰ KIỆN */}
-            <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-10">
+            <main id="events-section" className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-10">
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
                 <div>
                   <div className="flex items-center gap-2">
@@ -689,22 +752,101 @@ export default function App() {
               </div>
 
               {filteredEvents.length === 0 ? (
-                <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-12 text-center">
-                  <Music className="w-12 h-12 text-slate-600 mx-auto mb-3" />
-                  <h3 className="text-lg font-bold text-white">
-                    Không tìm thấy sự kiện âm nhạc phù hợp
-                  </h3>
-                  <button
-                    onClick={() => {
-                      setSelectedRegion('ALL');
-                      setSelectedCategory('ALL');
-                      setSearchQuery('');
-                      setPriceFilter('ALL');
-                    }}
-                    className="mt-4 px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm hover:bg-emerald-400 transition"
-                  >
-                    Xem tất cả sự kiện toàn quốc
-                  </button>
+                <div className="space-y-6">
+                  <div className="rounded-2xl border border-amber-500/30 bg-slate-900/70 p-8 sm:p-10 text-center">
+                    <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center mx-auto mb-3">
+                      <MapPin className="w-6 h-6 text-amber-400" />
+                    </div>
+                    <h3 className="text-lg sm:text-xl font-bold text-white">
+                      {selectedRegion !== 'ALL' && !hasOpenEventsInRegion
+                        ? `Khu vực ${selectedRegionObj?.name || selectedRegion} hiện chưa có sự kiện mở bán`
+                        : `Không tìm thấy sự kiện phù hợp tại ${selectedRegionObj?.name || 'khu vực đã chọn'}`}
+                    </h3>
+                    <p className="text-sm text-slate-400 mt-1.5 max-w-xl mx-auto">
+                      {selectedRegion !== 'ALL' && !hasOpenEventsInRegion
+                        ? 'Hiện tại chưa có đêm nhạc nào đang mở bán ở tỉnh/thành phố này. Bạn có thể tham khảo các sự kiện nổi bật ở khu vực lân cận bên dưới.'
+                        : 'Thử thay đổi bộ lọc dòng nhạc, khoảng giá hoặc xem các sự kiện nổi bật ở khu vực lân cận bên dưới.'}
+                    </p>
+                    <button
+                      onClick={() => {
+                        setSelectedRegion('ALL');
+                        setSelectedCategory('ALL');
+                        setSearchQuery('');
+                        setDateFilter('');
+                        setPriceFilter('ALL');
+                      }}
+                      className="mt-4 px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm hover:bg-emerald-400 transition"
+                    >
+                      Xem tất cả sự kiện toàn quốc
+                    </button>
+                  </div>
+
+                  {nearbySuggestions.length > 0 && (
+                    <div>
+                      <div className="flex items-center justify-between mb-4">
+                        <div className="flex items-center gap-2">
+                          <Sparkles className="w-4 h-4 text-emerald-400" />
+                          <h4 className="text-base sm:text-lg font-bold text-white">
+                            Gợi ý sự kiện nổi bật ở khu vực lân cận
+                          </h4>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                        {nearbySuggestions.map((evt) => (
+                          <article
+                            key={evt.id}
+                            className="group rounded-2xl overflow-hidden bg-slate-900/80 border border-slate-800 hover:border-emerald-500/50 transition flex flex-col"
+                          >
+                            <div
+                              onClick={() => openEventDetail(evt)}
+                              className="relative h-40 overflow-hidden bg-slate-950 cursor-pointer"
+                            >
+                              <img
+                                src={evt.image}
+                                alt={evt.title}
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                              />
+                              <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-transparent to-black/30" />
+                              <div className="absolute top-2.5 left-2.5">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-950/85 text-emerald-400 border border-slate-700/80">
+                                  <MapPin className="w-3 h-3" />
+                                  {evt.regionName}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="p-4 flex-1 flex flex-col justify-between">
+                              <div>
+                                <h5
+                                  onClick={() => openEventDetail(evt)}
+                                  className="font-bold text-sm sm:text-base text-white group-hover:text-emerald-400 transition line-clamp-2 cursor-pointer"
+                                >
+                                  {evt.title}
+                                </h5>
+                                <p className="text-xs text-slate-400 mt-1.5 flex items-center gap-1.5">
+                                  <Calendar className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                  <span className="truncate">{evt.dateDisplay}</span>
+                                </p>
+                              </div>
+                              <div className="mt-3 pt-3 border-t border-slate-800 flex items-center justify-between gap-2">
+                                <div>
+                                  <span className="text-[11px] text-slate-400 block">Giá vé từ</span>
+                                  <span className="text-sm font-extrabold text-emerald-400">
+                                    {formatVND(getLowestPrice(evt))}
+                                  </span>
+                                </div>
+                                <button
+                                  onClick={() => setSelectedRegion(evt.regionId)}
+                                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-emerald-500 hover:text-slate-950 text-slate-200 transition"
+                                >
+                                  Xem khu vực này
+                                </button>
+                              </div>
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -776,7 +918,7 @@ export default function App() {
                             <div>
                               <span className="text-[11px] text-slate-400 block">Giá vé từ</span>
                               <span className="text-base sm:text-lg font-extrabold text-emerald-400">
-                                {formatVND(event.minPrice)}
+                                {formatVND(getLowestPrice(event))}
                               </span>
                             </div>
 
